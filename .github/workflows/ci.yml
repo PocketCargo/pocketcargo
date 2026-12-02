@@ -32,8 +32,9 @@ jobs:
         run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
 
       - name: go test (race)
-        # The API integration package can exceed 180s under -race on CI runners.
-        run: go test -race -timeout 600s ./...
+        # The API integration package is the slowest package; give the full
+        # suite enough headroom on slower CI runners.
+        run: go test -race -timeout 1200s ./...
         env:
           POCKETCARGO_BACKUP_AGENT_HMAC_SECRET: ci-test-hmac-secret
 
