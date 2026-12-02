@@ -102,11 +102,24 @@ visibility; public anonymous downloads and pulls must be verified before shippin
 
 ## First public release
 
-Prepare and validate the repository while it is private. Switch the repository and
-the GHCR packages to public before pushing the first version tag. After the tag is
-published, verify anonymous release-asset download, anonymous `docker pull`, and
-`host init` on a fresh host. The release workflow does not change repository or
-package visibility.
+Validate the pipeline with a manual `Release` workflow run before pushing the
+first version tag. After the tag is published, verify anonymous release-asset
+download, anonymous `docker pull`, and `host init` on a fresh host.
+
+GitHub does not expose an API for changing organization package visibility. After
+the first image push, open the `pocketcargo` and `pocketcargo-tools` package
+settings and change both to **Public**. The release workflow does not change
+repository or package visibility.
+
+Suggested first-release sequence:
+
+1. Run `Release` with `workflow_dispatch`; inspect the preview artifact.
+2. Push a canonical tag such as `v0.1.0`.
+3. Confirm the release contains the PC/agent binaries, UI zip, installation
+   manifest and checksums.
+4. Make both GHCR packages public.
+5. Verify anonymous asset download and `docker pull`.
+6. Run `pocketcargo host init` on a fresh Linux host.
 
 Local development checks (no publishing):
 
