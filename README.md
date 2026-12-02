@@ -5,7 +5,7 @@
 
 Open-source, single-user PocketBase deployment and operations. One installation can manage multiple hosts and PocketBase instances. DigitalOcean is the supported provider in the first merged version; you can also bring your own Linux host.
 
-The Go module is `github.com/pocketcargo/pocketcargo`. The first merged release has not been published yet.
+The Go module is `github.com/pocketcargo/pocketcargo`. The first merged release is `v0.1.0`; see the [GitHub releases page](https://github.com/PocketCargo/pocketcargo/releases).
 
 ## Architecture
 
@@ -220,7 +220,7 @@ control-plane image and `pocketcargo-tools` are built together. For a prepared
 ordinary Linux account, `pocketcargo host init` uses the binary's release manifest
 and pins its tools image digest. See [Rootless setup](docs/rootless-runtime.md),
 [DigitalOcean setup](docs/provider-rootless.md) and [release/preview workflow](docs/releases.md).
-Until published, use a private preview or verified local assets. Replace
+For source builds, use a private preview or verified local assets. Replace
 `<version>` below with a published tag; no `latest` alias is produced.
 
 The UI is distributed separately as `pocketcargo-ui-<version>.zip`. Extract it,

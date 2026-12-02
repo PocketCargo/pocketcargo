@@ -96,9 +96,10 @@ An Actions artifact is not itself an anonymous installation endpoint.
 
 The installer makes anonymous requests and never forwards GitHub/registry tokens.
 Private GitHub Release assets and private GHCR packages therefore cannot be used
-by the default automatic installation path. Keep using local preview assets while
-the repository is private. The workflow does not change repository or package
-visibility; public anonymous downloads and pulls must be verified before shipping.
+by the default automatic installation path. Use local preview assets until the
+release assets and packages are public. The workflow does not change repository
+or package visibility; public anonymous downloads and pulls must be verified
+before shipping.
 
 ## First public release
 
