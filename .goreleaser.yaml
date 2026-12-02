@@ -1,0 +1,82 @@
+version: 2
+
+project_name: pocketcargo
+
+before:
+  hooks:
+    - go generate ./...
+
+builds:
+  - id: pocketcargo
+    main: ./cmd/pocketcargo
+    binary: pocketcargo
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+    ldflags:
+      - -s -w
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Version=v{{.Version}}
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Commit={{.Commit}}
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Date={{.Date}}
+
+  - id: pocketcargo-agent
+    main: ./cmd/pocketcargo-agent
+    binary: pocketcargo-agent
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+    ldflags:
+      - -s -w
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Version=v{{.Version}}
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Commit={{.Commit}}
+      - -X github.com/pocketcargo/pocketcargo/internal/buildinfo.Date={{.Date}}
+
+archives:
+  - id: pocketcargo
+    ids: [pocketcargo]
+    name_template: "pocketcargo_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - README.md
+      - LICENSE
+
+  - id: pocketcargo-agent
+    ids: [pocketcargo-agent]
+    name_template: "pocketcargo-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - Merge pull request
+      - Merge remote-tracking branch
+  groups:
+    - title: Features
+      regexp: "^feat"
+      order: 0
+    - title: Bug Fixes
+      regexp: "^fix"
+      order: 1
+    - title: Security
+      regexp: "^.*security"
+      order: 2
+    - title: Other
+      order: 999
+
+snapshot:
+  version_template: "{{ .Version }}-dev.g{{ .ShortCommit }}"

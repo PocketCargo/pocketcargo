@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Linux amd64 release and tools image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Validate tag before publication
+        if: github.event_name == 'push'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -c 'import os,sys; sys.path.insert(0,"scripts/release"); from bundle import canonical_version; tag=os.environ["RELEASE_TAG"]; assert canonical_version(tag)==tag'
+          python3 scripts/release/check_unpublished.py
+      - name: Test Go
+        run: go test ./...
+      - name: Test release bundle generation
+        run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Build tagged binaries and archives without publishing
+        if: github.event_name == 'push'
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "v2.20.2"
+          args: release --clean --skip=publish
+      - name: Build private preview binaries and archives
+        if: github.event_name == 'workflow_dispatch'
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "v2.20.2"
+          args: release --snapshot --clean
+      - name: Prepare verified dependencies and build contexts
+        id: bundle
+        run: python3 scripts/release/bundle.py prepare
+      - uses: docker/setup-buildx-action@v3
+      - name: Build tools image locally
+        uses: docker/build-push-action@v6
+        with:
+          context: dist/tools-context
+          file: Dockerfile.runtime
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.bundle.outputs.tools_tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.bundle.outputs.version }}
+      - name: Build control-plane image locally
+        uses: docker/build-push-action@v6
+        with:
+          context: dist/control-context
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.bundle.outputs.control_tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.bundle.outputs.version }}
+      - name: Smoke test exact images before pushing
+        env:
+          TOOLS_TAG: ${{ steps.bundle.outputs.tools_tag }}
+          CONTROL_TAG: ${{ steps.bundle.outputs.control_tag }}
+          RELEASE_VERSION: ${{ steps.bundle.outputs.version }}
+        run: bash scripts/release/smoke.sh "$TOOLS_TAG" "$CONTROL_TAG" "$RELEASE_VERSION"
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested versioned images and generate digest-pinned manifest
+        if: github.event_name == 'push'
+        env:
+          TOOLS_TAG: ${{ steps.bundle.outputs.tools_tag }}
+          CONTROL_TAG: ${{ steps.bundle.outputs.control_tag }}
+        run: |
+          docker push "$TOOLS_TAG"
+          docker push "$CONTROL_TAG"
+          docker image inspect "$TOOLS_TAG" --format '{{json .RepoDigests}}' > dist/tools-digests.json
+          digest=$(python3 -c 'import json,os; repo=os.environ["TOOLS_TAG"].rsplit(":",1)[0]; refs=[x for x in json.load(open("dist/tools-digests.json")) if x.startswith(repo+"@sha256:")]; assert len(refs)==1; print(refs[0])')
+          python3 scripts/release/bundle.py finalize --tools-image "$digest"
+          go run ./cmd/releasecheck --manifest dist/release/pocketcargo-install-linux-amd64.json
+      - name: Create private preview bundle without registry/release writes
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TOOLS_TAG: ${{ steps.bundle.outputs.tools_tag }}
+        run: |
+          docker save "$TOOLS_TAG" --output dist/preview/pocketcargo-tools.tar
+          image=$(docker image inspect "$TOOLS_TAG" --format '{{.Id}}')
+          python3 scripts/release/bundle.py finalize --tools-image "$image" --tools-archive dist/preview/pocketcargo-tools.tar
+          go run ./cmd/releasecheck --manifest dist/preview/pocketcargo-install-linux-amd64.json
+      - name: Upload private preview artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketcargo-preview-linux-amd64
+          path: dist/preview/
+          retention-days: 7
+      - name: Publish complete versioned GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          release_flags=()
+          if [[ "${RELEASE_TAG%%+*}" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" dist/release/* --verify-tag --draft --title "$RELEASE_TAG" --generate-notes "${release_flags[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false

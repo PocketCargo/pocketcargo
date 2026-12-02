@@ -1,0 +1,237 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { page } from '$app/stores';
+  import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, isAuthInitialized, isLoggedIn, type Instance, type VPS } from '$lib/api';
+  import { Button } from '$lib/components/ui/button';
+  import { Badge } from '$lib/components/ui/badge';
+  import * as Card from '$lib/components/ui/card';
+  import * as Table from '$lib/components/ui/table';
+  import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
+  import { Boxes, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-svelte';
+
+  const vpsId = $page.params.id || '';
+  let vps = $state<VPS | null>(null);
+  let instances = $state<Instance[]>([]);
+  let loading = $state(true);
+  let error = $state('');
+  let deleting = $state(false);
+  let retrying = $state(false);
+
+  function statusBadgeClass(status: string) {
+    switch (status) {
+      case 'running':
+        return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+      case 'provisioning':
+      case 'creating':
+      case 'deleting':
+      case 'migrating':
+        return 'border-amber-200 bg-amber-50 text-amber-700';
+      case 'error':
+        return 'border-red-200 bg-red-50 text-red-700';
+      case 'deleted':
+      case 'stopped':
+        return 'border-zinc-200 bg-zinc-100 text-zinc-700';
+      default:
+        return 'border-sky-200 bg-sky-50 text-sky-700';
+    }
+  }
+
+  function combinedStatus(item: VPS) {
+    if (item.group_status === item.host_status) return item.group_status;
+    return `${item.group_status} / ${item.host_status}`;
+  }
+
+  function isRunning(item: VPS | null): boolean {
+    if (!item) return false;
+    return item.group_status === 'running' && item.host_status === 'running';
+  }
+
+  async function loadData() {
+    if (!vpsId) {
+      error = 'Missing VPS id';
+      loading = false;
+      return;
+    }
+    loading = true;
+    error = '';
+    try {
+      const loadedVps = await getVPS(vpsId);
+      vps = loadedVps;
+      instances = await fetchInstances({ groupId: loadedVps.group_id, limit: 200 });
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to load VPS detail';
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function handleRetry() {
+    if (!vps) return;
+    retrying = true;
+    error = '';
+    try {
+      await retryHostAttachment(vps.vps_id);
+      await loadData();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to retry attachment';
+    } finally {
+      retrying = false;
+    }
+  }
+
+  async function handleDelete() {
+    if (!vps) return;
+    if (!confirm(`Delete VPS "${vps.name}"?`)) return;
+    deleting = true;
+    error = '';
+    try {
+      await deleteVPS(vps.vps_id);
+      window.location.href = '/vps';
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to delete VPS';
+    } finally {
+      deleting = false;
+    }
+  }
+
+  onMount(async () => {
+    if (!isAuthInitialized()) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    if (!isLoggedIn()) {
+      window.location.href = '/login';
+      return;
+    }
+    await loadData();
+  });
+</script>
+
+<div class="mx-auto flex w-full max-w-7xl flex-col gap-6" data-testid="vps-detail-page">
+  <a href="/vps" class="text-muted-foreground hover:text-foreground inline-flex w-fit items-center gap-2 text-sm transition-colors">
+    <Waypoints class="size-4 rotate-180" />
+    Back to VPS
+  </a>
+
+  {#if error}
+    <Alert variant="destructive" data-testid="vps-detail-error">
+      <AlertTitle>Failed to load VPS</AlertTitle>
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  {/if}
+
+  {#if loading}
+    <Card.Root>
+      <Card.Content class="py-10 text-sm text-muted-foreground">Loading VPS detail...</Card.Content>
+    </Card.Root>
+  {:else if vps}
+    <section class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div class="space-y-3">
+        <Badge variant="outline" class={statusBadgeClass(combinedStatus(vps))}>
+          {combinedStatus(vps)}
+        </Badge>
+        <div>
+          <h1 class="text-3xl font-semibold tracking-tight">{vps.name}</h1>
+          <p class="text-muted-foreground mt-1 text-sm">
+            <code>{vps.vps_id}</code>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="outline" onclick={loadData} disabled={loading}>
+          <RefreshCw class={loading ? 'size-4 animate-spin' : 'size-4'} />
+          Refresh
+        </Button>
+        <Button href={`/instances/new?vps_id=${encodeURIComponent(vps.vps_id)}`} disabled={!isRunning(vps)}>
+          <Plus class="size-4" />
+          Create Instance
+        </Button>
+        {#if (vps.setup_mode === 'attach_rootless' || vps.setup_mode === 'provider_rootless') && vps.host_status === 'error'}
+          <Button variant="outline" onclick={handleRetry} disabled={retrying}>
+            {retrying ? 'Retrying...' : 'Retry setup'}
+          </Button>
+        {/if}
+        <Button variant="destructive" onclick={handleDelete} disabled={deleting || vps.group_status === 'deleted'}>
+          <Trash2 class="size-4" />
+          Delete VPS
+        </Button>
+      </div>
+    </section>
+
+    <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <Card.Root>
+        <Card.Header>
+          <Card.Description>Access mode</Card.Description>
+          <Card.Title class="text-base">{vps.access_mode}</Card.Title>
+          <Card.Description>{vps.runtime_kind || 'legacy_unknown'}{vps.runtime_owner ? ` / ${vps.runtime_owner}` : ''}</Card.Description>
+        </Card.Header>
+      </Card.Root>
+      <Card.Root>
+        <Card.Header>
+          <Card.Description>IP</Card.Description>
+          <Card.Title class="text-base">{vps.ip || '-'}</Card.Title>
+        </Card.Header>
+      </Card.Root>
+      <Card.Root>
+        <Card.Header>
+          <Card.Description>Instance count</Card.Description>
+          <Card.Title class="text-base">{instances.length}</Card.Title>
+        </Card.Header>
+      </Card.Root>
+    </section>
+
+    <Card.Root>
+      <Card.Header>
+        <Card.Title>Instances on this VPS</Card.Title>
+        <Card.Description>
+          {#if isRunning(vps)}
+            Runtime is healthy. You can create/start instances.
+          {:else}
+            VPS is not fully running. Instance create/start may be blocked.
+          {/if}
+        </Card.Description>
+      </Card.Header>
+      <Card.Content>
+        {#if instances.length === 0}
+          <p class="text-muted-foreground text-sm">No instances yet.</p>
+        {:else}
+          <Table.Root>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head>Name</Table.Head>
+                <Table.Head>Status</Table.Head>
+                <Table.Head>Port</Table.Head>
+                <Table.Head>Domain</Table.Head>
+                <Table.Head class="text-right">Action</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each instances as item}
+                <Table.Row>
+                  <Table.Cell>
+                    <div class="flex flex-col gap-1">
+                      <span class="font-medium">{item.name}</span>
+                      <span class="text-muted-foreground text-xs">
+                        <code>{item.id}</code>
+                      </span>
+                    </div>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Badge variant="outline" class={statusBadgeClass(item.status)}>{item.status}</Badge>
+                  </Table.Cell>
+                  <Table.Cell>{item.host_port || '-'}</Table.Cell>
+                  <Table.Cell>{item.domain || '-'}</Table.Cell>
+                  <Table.Cell class="text-right">
+                    <Button size="sm" variant="outline" href={`/instances/${item.id}`}>
+                      View
+                    </Button>
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
+        {/if}
+      </Card.Content>
+    </Card.Root>
+  {/if}
+</div>

@@ -1,0 +1,25 @@
+.cache/
+dist/
+bin/
+pb_data/
+pb_backups/
+pccore
+venv/
+.venv/
+
+# environment
+.env
+.env.local
+
+# build artifacts
+coverage.out
+frontend/.svelte-kit/
+frontend/build/
+frontend/node_modules/
+
+# Local release validation outputs
+.release-cache/
+
+# Python
+__pycache__/
+*.pyc

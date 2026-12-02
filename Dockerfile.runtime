@@ -1,0 +1,8 @@
+# Build with Linux pocketcargo-agent and a checksum-verified Litestream binary
+# in the build context. Pin the resulting image digest in each host profile.
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates sqlite coreutils findutils tar gzip
+COPY pocketcargo-agent /usr/local/bin/pocketcargo-agent
+COPY litestream /usr/local/bin/litestream
+COPY licenses/ /usr/share/licenses/pocketcargo-tools/
+ENTRYPOINT ["/usr/local/bin/pocketcargo-agent"]
