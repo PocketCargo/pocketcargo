@@ -189,6 +189,11 @@ func TestInstanceLifecycleStartRestartStopDelete(t *testing.T) {
 	if stopResp["state"] != "stop_queued" {
 		t.Fatalf("expected stop_queued, got %v", stopResp["state"])
 	}
+	stopTaskID, _ := stopResp["task_id"].(string)
+	if stopTaskID == "" {
+		t.Fatalf("expected stop task id")
+	}
+	waitForTaskStatus(t, baseURL, user.Token, stopTaskID, "succeeded")
 	waitForInstanceStatus(t, baseURL, user.Token, instanceID, "stopped")
 
 	var deleteResp map[string]any
