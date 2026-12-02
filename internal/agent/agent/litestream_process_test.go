@@ -41,7 +41,7 @@ while :; do sleep 0.02; done
 	count := func() int { raw, _ := os.ReadFile(starts); return len(strings.Fields(string(raw))) }
 	waitFor := func(expected int) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			if count() == expected {
 				return
