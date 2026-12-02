@@ -134,6 +134,9 @@ def prepare(args):
         target.chmod(0o755)
     shutil.copyfile(agent, tools / "pocketcargo-agent")
     (tools / "pocketcargo-agent").chmod(0o755)
+    agent_asset = output / "pocketcargo-agent-linux-amd64"
+    shutil.copyfile(agent, agent_asset)
+    agent_asset.chmod(0o755)
     shutil.copyfile("LICENSE", control / "LICENSE")
     (control / "workspace/pb_data").mkdir(parents=True, exist_ok=True)
     (control / "workspace/pb_data/.keep").touch()

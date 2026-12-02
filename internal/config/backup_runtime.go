@@ -3,13 +3,19 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/pocketcargo/pocketcargo/internal/buildinfo"
 )
 
-const DefaultAgentDownloadURL = "https://github.com/pocketcargo/pocketcargo/releases/download/dev/pocketcargo-agent-linux-amd64"
+const (
+	DefaultAgentDownloadURL = "https://github.com/pocketcargo/pocketcargo/releases/download/dev/pocketcargo-agent-linux-amd64"
+	agentReleaseBaseURL     = "https://github.com/pocketcargo/pocketcargo/releases/download"
+)
 
 type BackupStorageConfig struct {
 	Provider       string
@@ -32,7 +38,7 @@ type BackupRuntimeConfig struct {
 }
 
 func LoadBackupRuntime() BackupRuntimeConfig {
-	downloadURL := DefaultAgentDownloadURL
+	downloadURL := loadAgentDownloadURL()
 	return BackupRuntimeConfig{
 		AdminURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_AGENT_ADMIN_URL")), "/"),
 		AgentBinaryPath:  resolveAgentBinaryPath(),
@@ -50,6 +56,17 @@ func LoadBackupRuntime() BackupRuntimeConfig {
 			ForcePathStyle: envBool("POCKETCARGO_BACKUP_STORAGE_FORCE_PATH_STYLE"),
 		},
 	}
+}
+
+func loadAgentDownloadURL() string {
+	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_AGENT_DOWNLOAD_URL")); value != "" {
+		return value
+	}
+	version := strings.TrimSpace(buildinfo.Version)
+	if version == "" || version == "dev" || strings.Contains(version, "dev") {
+		return DefaultAgentDownloadURL
+	}
+	return agentReleaseBaseURL + "/" + url.PathEscape(version) + "/pocketcargo-agent-linux-amd64"
 }
 
 func resolveAgentBinaryPath() string {

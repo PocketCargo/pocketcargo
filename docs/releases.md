@@ -12,6 +12,7 @@ native host management requires Linux. Other architectures are not released yet.
 | PC and agent `.tar.gz` archives | Native executables and license files |
 | `pocketcargo-ui-<version>.zip` | Standalone static UI, editable API address and hosting instructions |
 | `pocketcargo-linux-amd64` | Raw executable transferred during provider setup |
+| `pocketcargo-agent-linux-amd64` | Raw agent executable for legacy host installation |
 | `ghcr.io/pocketcargo/pocketcargo:<version>` | Control plane |
 | `ghcr.io/pocketcargo/pocketcargo-tools:<version>` | Agent, Litestream, sqlite3 and filesystem tools |
 | `pocketcargo-install-linux-amd64.json` | Version, archive URLs/SHA256 and immutable tools image digest |

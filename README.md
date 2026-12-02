@@ -141,7 +141,8 @@ Cloudflare envs:
 - Rootless hosts run the agent from the host's pinned `pocketcargo-tools` image.
   Versioned release manifests supply the digest; see [release assets](docs/releases.md).
 - Legacy hosts retain the standalone agent installer. It pushes a binary from
-  `POCKETCARGO_AGENT_BINARY_PATH`, or the legacy download cache when unset.
+  `POCKETCARGO_AGENT_BINARY_PATH`, or downloads `POCKETCARGO_AGENT_DOWNLOAD_URL`
+  (release builds default to the matching versioned GitHub release asset).
   `POCKETCARGO_AGENT_CACHE_PATH` overrides that legacy cache path. These settings
   do not override a Rootless host's tools image.
 - object storage is configured globally with:
