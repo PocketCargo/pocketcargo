@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/pocketcargo/pocketcargo/internal/domain"
+	"github.com/pocketcargo/pocketcargo/internal/runtime/ingress"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceexec"
 	"github.com/pocketcargo/pocketcargo/internal/service"
 )
@@ -86,6 +87,14 @@ func runInstanceRuntime(
 	}
 	if instance.ImageDigest != "" {
 		input.Image = instance.ImageDigest
+	}
+	if taskType == domain.TaskTypeStartInstance || taskType == domain.TaskTypeRestartInstance {
+		options, err := ingress.PrepareInstance(ctx, host, instance)
+		if err != nil {
+			return err
+		}
+		input.Network = options.Network
+		input.Labels = options.Labels
 	}
 
 	switch taskType {

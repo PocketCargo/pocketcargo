@@ -5,15 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
 
+	"github.com/pocketcargo/pocketcargo/internal/defaults"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceruntime"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/sshkeys"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -49,6 +51,8 @@ type StartInput struct {
 	CurrentVersionID       string
 	CurrentGeneration      string
 	CurrentStorageSnapshot string
+	Network                string
+	Labels                 map[string]string
 }
 
 type LogsInput struct {
@@ -165,8 +169,8 @@ func (e *Executor) buildRequest(command string) (sshCommandRequest, error) {
 		Command:         command,
 		AuthMethod:      ssh.PublicKeys(signer),
 		HostKeyCallback: sshkeys.TOFUCallback(e.cfg.HostKeyFingerprint, nil),
-		ConnectTimeout:  envDurationSeconds("POCKETCARGO_INSTANCE_SSH_CONNECT_TIMEOUT_SEC", defaultConnectTimeoutSeconds),
-		CommandTimeout:  envDurationSeconds("POCKETCARGO_INSTANCE_SSH_COMMAND_TIMEOUT_SEC", defaultCommandTimeoutSeconds),
+		ConnectTimeout:  settingDurationSeconds(settings.KeyInstanceSSHConnectTimeout, defaultConnectTimeoutSeconds),
+		CommandTimeout:  settingDurationSeconds(settings.KeyInstanceSSHCommandTimeout, defaultCommandTimeoutSeconds),
 	}, nil
 }
 
@@ -248,17 +252,11 @@ func runSSHCommand(ctx context.Context, req sshCommandRequest) (string, error) {
 	}
 }
 
-func envDurationSeconds(name string, fallbackSeconds int) time.Duration {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
+func settingDurationSeconds(key string, fallbackSeconds int) time.Duration {
+	value := settings.Int(key)
+	if value <= 0 {
 		return time.Duration(fallbackSeconds) * time.Second
 	}
-
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
-		return time.Duration(fallbackSeconds) * time.Second
-	}
-
 	return time.Duration(value) * time.Second
 }
 
@@ -290,7 +288,7 @@ func dockerStartOrRunCommand(input StartInput) string {
 
 	image := strings.TrimSpace(input.Image)
 	if image == "" {
-		image = "ghcr.io/muchobien/pocketbase:latest"
+		image = defaults.DefaultPocketBaseImage
 	}
 
 	// Per-resource mount paths derived from the instance's current pointers.
@@ -320,7 +318,7 @@ func dockerStartOrRunCommand(input StartInput) string {
 		shellQuote(storageMount),
 	}, " ")
 
-	// Mount paths target the muchobien/pocketbase image layout
+	// Mount paths target the PocketCargo PocketBase image layout
 	// (entrypoint: --dir=/pb_data --hooksDir=/pb_hooks; pb_migrations is
 	// passed as a serve arg via the image CMD override below). PocketBase
 	// itself listens on 8090 by default in this image.
@@ -333,6 +331,19 @@ func dockerStartOrRunCommand(input StartInput) string {
 		"-v " + shellQuote(migrationsMount+":/pb_migrations"),
 		"-v " + shellQuote(dataMount+":/pb_data"),
 		"-v " + shellQuote(storageMount+":/pb_data/storage"),
+	}
+	if strings.TrimSpace(input.Network) != "" {
+		runArgs = append(runArgs, "--network "+shellQuote(strings.TrimSpace(input.Network)))
+	}
+	if len(input.Labels) > 0 {
+		keys := make([]string, 0, len(input.Labels))
+		for key := range input.Labels {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			runArgs = append(runArgs, "--label "+shellQuote(key+"="+input.Labels[key]))
+		}
 	}
 	if v := strings.TrimSpace(input.CurrentVersionID); v != "" {
 		envFile := instanceruntime.VersionEnvFile(input.InstanceID, v)
@@ -347,6 +358,11 @@ func dockerStartOrRunCommand(input StartInput) string {
 		"--migrationsDir=/pb_migrations",
 	)
 
+	if len(input.Labels) > 0 {
+		return "if docker inspect " + shellQuote(containerID) + " >/dev/null 2>&1; then docker rm -f " + shellQuote(containerID) + " >/dev/null 2>&1 || true; fi; " +
+			"mkdir -p " + mkdirArgs + "; " +
+			strings.Join(runArgs, " ")
+	}
 	return "if docker inspect " + shellQuote(containerID) + " >/dev/null 2>&1; then " +
 		"docker start " + shellQuote(containerID) + "; " +
 		"else " +

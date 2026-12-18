@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
+	"github.com/pocketcargo/pocketcargo/internal/defaults"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	localexec "github.com/pocketcargo/pocketcargo/internal/runtime/instanceexec/local"
 	sshexec "github.com/pocketcargo/pocketcargo/internal/runtime/instanceexec/ssh"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 var (
@@ -25,6 +26,8 @@ type OperationInput struct {
 	CurrentVersionID       string
 	CurrentGeneration      string
 	CurrentStorageSnapshot string
+	Network                string
+	Labels                 map[string]string
 }
 
 type LogsInput struct {
@@ -56,6 +59,8 @@ func (a localAdapter) Start(ctx context.Context, input OperationInput) error {
 		CurrentVersionID:       input.CurrentVersionID,
 		CurrentGeneration:      input.CurrentGeneration,
 		CurrentStorageSnapshot: input.CurrentStorageSnapshot,
+		Network:                input.Network,
+		Labels:                 input.Labels,
 	})
 }
 
@@ -93,6 +98,8 @@ func (a sshAdapter) Start(ctx context.Context, input OperationInput) error {
 		CurrentVersionID:       input.CurrentVersionID,
 		CurrentGeneration:      input.CurrentGeneration,
 		CurrentStorageSnapshot: input.CurrentStorageSnapshot,
+		Network:                input.Network,
+		Labels:                 input.Labels,
 	})
 }
 
@@ -147,9 +154,9 @@ func resolveInstanceImage(value string) string {
 		return image
 	}
 
-	if env := strings.TrimSpace(os.Getenv("POCKETCARGO_INSTANCE_IMAGE")); env != "" {
-		return env
+	if configured := strings.TrimSpace(settings.Get(settings.KeyRuntimeInstanceImage)); configured != "" {
+		return configured
 	}
 
-	return "ghcr.io/muchobien/pocketbase:latest"
+	return defaults.DefaultPocketBaseImage
 }

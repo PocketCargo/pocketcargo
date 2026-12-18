@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -145,29 +146,36 @@ func (e *rootlessExecutor) Start(ctx context.Context, input OperationInput) erro
 		if err = json.Unmarshal(existing.Stdout, &info); err != nil {
 			return errors.New("invalid existing instance container metadata")
 		}
-		if info.Image != image.ID || info.Config.Labels["pc.instance_id"] != input.InstanceID || info.Config.Labels["pc.runtime"] != "rootless" {
-			return errors.New("existing container does not match this rootless instance image; prepare a new release")
-		}
-		if len(info.Mounts) != len(mounts) {
-			return errors.New("existing container has unexpected mounts")
-		}
-		bindings := info.HostConfig.PortBindings["8090/tcp"]
-		if len(bindings) == 0 || bindings[0].HostPort != strconv.Itoa(input.HostPort) {
-			return errors.New("existing container uses a different host port; prepare a new release")
-		}
-		for destination, source := range mounts {
-			matched := false
-			for _, mount := range info.Mounts {
-				if mount.Destination == destination && mount.Source == source && mount.RW == (destination != "/pb_hooks") {
-					matched = true
+		expectedHash := strings.TrimSpace(input.Labels["pc.ingress_hash"])
+		if expectedHash != strings.TrimSpace(info.Config.Labels["pc.ingress_hash"]) {
+			if _, rmErr := e.runner.Docker(ctx, "rm", "--force", input.ContainerID); rmErr != nil {
+				return fmt.Errorf("recreate instance container for ingress labels: %w", rmErr)
+			}
+		} else {
+			if info.Image != image.ID || info.Config.Labels["pc.instance_id"] != input.InstanceID || info.Config.Labels["pc.runtime"] != "rootless" {
+				return errors.New("existing container does not match this rootless instance image; prepare a new release")
+			}
+			if len(info.Mounts) != len(mounts) {
+				return errors.New("existing container has unexpected mounts")
+			}
+			bindings := info.HostConfig.PortBindings["8090/tcp"]
+			if len(bindings) == 0 || bindings[0].HostPort != strconv.Itoa(input.HostPort) {
+				return errors.New("existing container uses a different host port; prepare a new release")
+			}
+			for destination, source := range mounts {
+				matched := false
+				for _, mount := range info.Mounts {
+					if mount.Destination == destination && mount.Source == source && mount.RW == (destination != "/pb_hooks") {
+						matched = true
+					}
+				}
+				if !matched {
+					return errors.New("existing container uses a different instance layout; prepare a new release")
 				}
 			}
-			if !matched {
-				return errors.New("existing container uses a different instance layout; prepare a new release")
-			}
+			_, err = e.runner.Docker(ctx, "start", input.ContainerID)
+			return err
 		}
-		_, err = e.runner.Docker(ctx, "start", input.ContainerID)
-		return err
 	}
 	// Only active working pointers are prepared; recovery directories are not
 	// traversed. The image's configured USER is never silently overridden.
@@ -182,6 +190,19 @@ func (e *rootlessExecutor) Start(ctx context.Context, input OperationInput) erro
 		return err
 	}
 	args := []string{"run", "-d", "--name", input.ContainerID, "--restart", "unless-stopped", "--label", "pc.instance_id=" + input.InstanceID, "--label", "pc.runtime=rootless", "--label", "pc.version_id=" + input.CurrentVersionID, "--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
+	if strings.TrimSpace(input.Network) != "" {
+		args = append(args, "--network", strings.TrimSpace(input.Network))
+	}
+	if len(input.Labels) > 0 {
+		keys := make([]string, 0, len(input.Labels))
+		for key := range input.Labels {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			args = append(args, "--label", key+"="+input.Labels[key])
+		}
+	}
 	for _, destination := range []string{"/pb_hooks", "/pb_migrations", "/pb_data", "/pb_data/storage"} {
 		spec := "type=bind,src=" + mounts[destination] + ",dst=" + destination
 		if destination == "/pb_hooks" {
@@ -219,6 +240,21 @@ func (e *rootlessExecutor) checkManaged(ctx context.Context, name, instanceID st
 }
 
 func (e *rootlessExecutor) Restart(ctx context.Context, input OperationInput) error {
+	existing, inspectErr := e.runner.Docker(ctx, "container", "inspect", "--format", "{{json .}}", input.ContainerID)
+	if inspectErr != nil {
+		return e.Start(ctx, input)
+	}
+	var info containerDetails
+	if err := json.Unmarshal(existing.Stdout, &info); err != nil {
+		return errors.New("invalid existing instance container metadata")
+	}
+	expectedHash := strings.TrimSpace(input.Labels["pc.ingress_hash"])
+	if expectedHash != strings.TrimSpace(info.Config.Labels["pc.ingress_hash"]) {
+		if _, err := e.runner.Docker(ctx, "rm", "--force", input.ContainerID); err != nil {
+			return fmt.Errorf("recreate instance container for ingress labels: %w", err)
+		}
+		return e.Start(ctx, input)
+	}
 	if err := e.checkManaged(ctx, input.ContainerID, input.InstanceID); err != nil {
 		return err
 	}

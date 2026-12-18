@@ -13,6 +13,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/agentexec"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostfs"
+	"github.com/pocketcargo/pocketcargo/internal/runtime/ingress"
 	"github.com/pocketcargo/pocketcargo/internal/service"
 )
 
@@ -72,6 +73,10 @@ func (h DestroyInstanceHandler) Handle(ctx context.Context, task *domain.Task) e
 			saveInstanceRuntimeError(ctx, h.services, instance, err)
 			return err
 		}
+		_ = ingress.CleanupInstanceDomains(ctx, instance)
+		if host != nil && host.RuntimeProfile != nil {
+			_ = ingress.RemoveOriginCert(ctx, host, instance.ID)
+		}
 		if err := agentexec.RemoveInstanceConfig(ctx, host, instance.ID); err != nil &&
 			!errors.Is(err, context.Canceled) &&
 			!errors.Is(err, agentexec.ErrAgentHostUnmanageable) {
@@ -88,6 +93,11 @@ func (h DestroyInstanceHandler) Handle(ctx context.Context, task *domain.Task) e
 		instance.HostPort = 0
 		instance.ContainerID = ""
 		instance.Domain = ""
+		instance.DefaultDomain = ""
+		instance.DomainDNSManaged = false
+		instance.DomainCertMode = ""
+		instance.DomainTLSCert = ""
+		instance.DomainTLSKey = ""
 		instance.LastErrorMessage = ""
 		if err := h.services.Instances.SaveInstance(ctx, instance); err != nil {
 			return err

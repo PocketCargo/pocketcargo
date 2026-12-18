@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
 
+	"github.com/pocketcargo/pocketcargo/internal/defaults"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceruntime"
 )
 
@@ -25,6 +27,8 @@ type StartInput struct {
 	CurrentVersionID       string
 	CurrentGeneration      string
 	CurrentStorageSnapshot string
+	Network                string
+	Labels                 map[string]string
 }
 
 type LogsInput struct {
@@ -134,7 +138,7 @@ func dockerStartOrRunCommand(input StartInput) string {
 
 	image := strings.TrimSpace(input.Image)
 	if image == "" {
-		image = "ghcr.io/muchobien/pocketbase:latest"
+		image = defaults.DefaultPocketBaseImage
 	}
 
 	// Mirror the SSH executor's per-resource mount selection. Empty pointers
@@ -162,7 +166,7 @@ func dockerStartOrRunCommand(input StartInput) string {
 		shellQuote(storageMount),
 	}, " ")
 
-	// Mounts + port match the muchobien/pocketbase image layout
+	// Mounts + port match the PocketCargo PocketBase image layout
 	// (workdir=/, --dir=/pb_data, --hooksDir=/pb_hooks, PB listens on 8090).
 	runArgs := []string{
 		"docker run -d --name " + shellQuote(containerID),
@@ -174,6 +178,19 @@ func dockerStartOrRunCommand(input StartInput) string {
 		"-v " + shellQuote(dataMount+":/pb_data"),
 		"-v " + shellQuote(storageMount+":/pb_data/storage"),
 	}
+	if strings.TrimSpace(input.Network) != "" {
+		runArgs = append(runArgs, "--network "+shellQuote(strings.TrimSpace(input.Network)))
+	}
+	if len(input.Labels) > 0 {
+		keys := make([]string, 0, len(input.Labels))
+		for key := range input.Labels {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			runArgs = append(runArgs, "--label "+shellQuote(key+"="+input.Labels[key]))
+		}
+	}
 	if v := strings.TrimSpace(input.CurrentVersionID); v != "" {
 		envFile := instanceruntime.VersionEnvFile(input.InstanceID, v)
 		runArgs = append(runArgs, "--env-file "+shellQuote(envFile))
@@ -184,6 +201,11 @@ func dockerStartOrRunCommand(input StartInput) string {
 		"--migrationsDir=/pb_migrations",
 	)
 
+	if len(input.Labels) > 0 {
+		return "if docker inspect " + shellQuote(containerID) + " >/dev/null 2>&1; then docker rm -f " + shellQuote(containerID) + " >/dev/null 2>&1 || true; fi; " +
+			"mkdir -p " + mkdirArgs + "; " +
+			strings.Join(runArgs, " ")
+	}
 	return "if docker inspect " + shellQuote(containerID) + " >/dev/null 2>&1; then " +
 		"docker start " + shellQuote(containerID) + "; " +
 		"else " +

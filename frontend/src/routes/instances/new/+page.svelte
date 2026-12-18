@@ -214,6 +214,7 @@
             <div class="space-y-2">
               <Label for="instance-domain">Domain (optional)</Label>
               <Input id="instance-domain" bind:value={domain} placeholder="app.example.com" data-testid="instance-create-domain" />
+              <p class="text-muted-foreground text-xs">Leave blank to receive an automatic subdomain when Cloudflare DNS is configured, or enter a custom domain. Without a writable Cloudflare token, configure DNS and TLS for the custom domain after creation.</p>
             </div>
 
             <div class="space-y-2">

@@ -19,6 +19,11 @@ export interface Instance {
   host_port: number;
   container_id: string;
   domain: string;
+  default_domain: string;
+  domain_dns_managed: boolean;
+  domain_cert_mode: string;
+  domain_cert_mode_effective: string;
+  domain_tls_configured: boolean;
   disk_limit_mb: number;
   backup_purge_after?: string | null;
   stopped_at?: string | null;
@@ -241,6 +246,11 @@ function normalizeInstance(raw: unknown): Instance {
     host_port: Number(item.host_port || 0),
     container_id: String(item.container_id || ''),
     domain: String(item.domain || ''),
+    default_domain: String(item.default_domain || ''),
+    domain_dns_managed: Boolean(item.domain_dns_managed),
+    domain_cert_mode: String(item.domain_cert_mode || ''),
+    domain_cert_mode_effective: String(item.domain_cert_mode_effective || ''),
+    domain_tls_configured: Boolean(item.domain_tls_configured),
     disk_limit_mb: Number(item.disk_limit_mb || 0),
     backup_purge_after: item.backup_purge_after ? String(item.backup_purge_after) : null,
     stopped_at: item.stopped_at ? String(item.stopped_at) : null,
@@ -346,6 +356,9 @@ export async function updateInstance(
     cors_origins?: string | string[];
     host_port?: number;
     domain?: string;
+    domain_cert_mode?: string;
+    domain_tls_cert?: string;
+    domain_tls_key?: string;
     disk_limit_mb?: number;
   }
 ): Promise<Instance> {
@@ -357,6 +370,9 @@ export async function updateInstance(
   if (patch.cors_origins !== undefined) payload.cors_origins = normalizeCorsOriginsInput(patch.cors_origins);
   if (patch.host_port !== undefined) payload.host_port = patch.host_port;
   if (patch.domain !== undefined) payload.domain = patch.domain.trim().toLowerCase();
+  if (patch.domain_cert_mode !== undefined) payload.domain_cert_mode = patch.domain_cert_mode;
+  if (patch.domain_tls_cert !== undefined) payload.domain_tls_cert = patch.domain_tls_cert;
+  if (patch.domain_tls_key !== undefined) payload.domain_tls_key = patch.domain_tls_key;
   if (patch.disk_limit_mb !== undefined) payload.disk_limit_mb = patch.disk_limit_mb;
 
   const res = await authFetch(`${PB_URL}/api/instances/${encodeURIComponent(id)}`, {

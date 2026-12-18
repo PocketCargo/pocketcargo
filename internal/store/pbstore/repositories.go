@@ -14,6 +14,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/types"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/store"
+	"github.com/pocketcargo/pocketcargo/secretcodec"
 )
 
 type baseRepository struct {
@@ -205,7 +206,7 @@ func (r *instanceRepository) GetByID(ctx context.Context, id string) (*domain.In
 		return nil, err
 	}
 
-	return instanceFromRecord(record), nil
+	return instanceFromRecord(record)
 }
 
 func (r *instanceRepository) ListByGroup(ctx context.Context, groupID string, limit int) ([]*domain.Instance, error) {
@@ -231,7 +232,11 @@ func (r *instanceRepository) ListByGroup(ctx context.Context, groupID string, li
 
 	out := make([]*domain.Instance, 0, len(records))
 	for _, record := range records {
-		out = append(out, instanceFromRecord(record))
+		instance, err := instanceFromRecord(record)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, instance)
 	}
 	return out, nil
 }
@@ -249,6 +254,15 @@ func (r *instanceRepository) Save(ctx context.Context, instance *domain.Instance
 		return errors.New("instance is nil")
 	}
 
+	encryptedDomainTLSKey := ""
+	if strings.TrimSpace(instance.DomainTLSKey) != "" {
+		encrypted, err := secretcodec.FromEnvironment().EncryptFor("instance-domain", "instances.domain_tls_key", instance.DomainTLSKey)
+		if err != nil {
+			return fmt.Errorf("encrypt domain_tls_key: %w", err)
+		}
+		encryptedDomainTLSKey = encrypted
+	}
+
 	values := map[string]any{
 		"group":                    instance.GroupID,
 		"name":                     instance.Name,
@@ -264,6 +278,11 @@ func (r *instanceRepository) Save(ctx context.Context, instance *domain.Instance
 		"host_port":                instance.HostPort,
 		"container_id":             instance.ContainerID,
 		"domain":                   instance.Domain,
+		"default_domain":           instance.DefaultDomain,
+		"domain_dns_managed":       instance.DomainDNSManaged,
+		"domain_cert_mode":         instance.DomainCertMode,
+		"domain_tls_cert":          instance.DomainTLSCert,
+		"domain_tls_key":           encryptedDomainTLSKey,
 		"disk_limit_mb":            instance.DiskLimitMB,
 		"last_error_message":       instance.LastErrorMessage,
 		"current_version_id":       instance.CurrentVersionID,
@@ -285,7 +304,9 @@ func (r *instanceRepository) Save(ctx context.Context, instance *domain.Instance
 		return err
 	}
 
-	applyInstanceRecord(instance, record)
+	if err := applyInstanceRecord(instance, record); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -636,13 +657,15 @@ func applyGroupRecord(group *domain.Group, record *core.Record) {
 	group.UpdatedAt = record.GetDateTime("updated").Time()
 }
 
-func instanceFromRecord(record *core.Record) *domain.Instance {
+func instanceFromRecord(record *core.Record) (*domain.Instance, error) {
 	instance := &domain.Instance{}
-	applyInstanceRecord(instance, record)
-	return instance
+	if err := applyInstanceRecord(instance, record); err != nil {
+		return nil, err
+	}
+	return instance, nil
 }
 
-func applyInstanceRecord(instance *domain.Instance, record *core.Record) {
+func applyInstanceRecord(instance *domain.Instance, record *core.Record) error {
 	instance.ID = record.Id
 	instance.GroupID = record.GetString("group")
 	instance.Name = record.GetString("name")
@@ -658,6 +681,15 @@ func applyInstanceRecord(instance *domain.Instance, record *core.Record) {
 	instance.HostPort = record.GetInt("host_port")
 	instance.ContainerID = record.GetString("container_id")
 	instance.Domain = record.GetString("domain")
+	instance.DefaultDomain = record.GetString("default_domain")
+	instance.DomainDNSManaged = record.GetBool("domain_dns_managed")
+	instance.DomainCertMode = record.GetString("domain_cert_mode")
+	instance.DomainTLSCert = record.GetString("domain_tls_cert")
+	decryptedDomainTLSKey, err := secretcodec.FromEnvironment().DecryptFor("instance-domain", "instances.domain_tls_key", record.GetString("domain_tls_key"))
+	if err != nil {
+		return fmt.Errorf("decrypt domain_tls_key for instance %s: %w", record.Id, err)
+	}
+	instance.DomainTLSKey = decryptedDomainTLSKey
 	instance.DiskLimitMB = record.GetInt("disk_limit_mb")
 	instance.BackupPurgeAfter = dateTimePtr(record, "backup_purge_after")
 	instance.StoppedAt = dateTimePtr(record, "stopped_at")
@@ -667,6 +699,7 @@ func applyInstanceRecord(instance *domain.Instance, record *core.Record) {
 	instance.CurrentStorageSnapshot = record.GetString("current_storage_snapshot")
 	instance.CreatedAt = record.GetDateTime("created").Time()
 	instance.UpdatedAt = record.GetDateTime("updated").Time()
+	return nil
 }
 
 func taskFromRecord(record *core.Record) (*domain.Task, error) {

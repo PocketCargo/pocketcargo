@@ -3064,16 +3064,44 @@ func TestInstanceCreateCloudflareDNSPolicy(t *testing.T) {
 	user := registerAndLogin(t, baseURL, "instance-dns-strict")
 	_, groupID := createHostAndGroup(t, baseURL, user.Token, "instance-dns-strict")
 
+	var noDomain map[string]any
 	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
 		"group_id": groupID,
 		"name":     "strict-no-domain",
+	}, http.StatusCreated, &noDomain)
+	if noDomain["default_domain"] != "" {
+		t.Fatalf("expected no default domain without dns token, got %v", noDomain["default_domain"])
+	}
+
+	var manual map[string]any
+	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
+		"group_id": groupID,
+		"name":     "manual-provider",
+		"domain":   "strict.example.com",
+	}, http.StatusCreated, &manual)
+	if manual["domain"] != "strict.example.com" {
+		t.Fatalf("expected domain to be stored, got %v", manual["domain"])
+	}
+	if manual["domain_dns_managed"] != false {
+		t.Fatalf("expected manual domain to stay unmanaged, got %v", manual["domain_dns_managed"])
+	}
+	if manual["domain_cert_mode_effective"] != "http01" {
+		t.Fatalf("expected http01 fallback without token, got %v", manual["domain_cert_mode_effective"])
+	}
+
+	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
+		"group_id":         groupID,
+		"name":             "dns01-without-token",
+		"domain":           "dns01.example.com",
+		"domain_cert_mode": "dns01",
 	}, http.StatusBadRequest, nil)
 
 	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
-		"group_id": groupID,
-		"name":     "strict-no-provider",
-		"domain":   "strict.example.com",
-	}, http.StatusServiceUnavailable, nil)
+		"group_id":         groupID,
+		"name":             "origin-without-cert",
+		"domain":           "origin.example.com",
+		"domain_cert_mode": "origin",
+	}, http.StatusBadRequest, nil)
 }
 
 func TestQueuedTaskExecutorConsumesUnsupportedTask(t *testing.T) {

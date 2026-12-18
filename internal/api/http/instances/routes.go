@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,8 +20,10 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/api/http/common"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/imagecatalog"
+	"github.com/pocketcargo/pocketcargo/internal/runtime/ingress"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceexec"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 )
 
@@ -38,11 +39,6 @@ const (
 type resolver func() (service.Services, error)
 
 type RegisterOptions struct {
-	DNSUpserter interface {
-		Enabled() bool
-		UpsertARecord(context.Context, string, string) error
-	}
-	DNSMode        string
 	ResolveCoreApp func() pbcore.App
 }
 
@@ -59,6 +55,9 @@ type saveInstanceRequest struct {
 	MemoryMB               int     `json:"memory_mb"`
 	ContainerID            string  `json:"container_id"`
 	Domain                 *string `json:"domain"`
+	DomainCertMode         *string `json:"domain_cert_mode"`
+	DomainTLSCert          *string `json:"domain_tls_cert"`
+	DomainTLSKey           *string `json:"domain_tls_key"`
 	DiskLimitMB            int     `json:"disk_limit_mb"`
 	LastErrorMessage       string  `json:"last_error_message"`
 	CurrentVersionID       string  `json:"current_version_id"`
@@ -67,30 +66,35 @@ type saveInstanceRequest struct {
 }
 
 type instanceResponse struct {
-	Image                  string   `json:"image"`
-	ImageName              string   `json:"image_name"`
-	ImageVersion           string   `json:"image_version"`
-	ImageDigest            string   `json:"image_digest"`
-	ReleasePrepared        bool     `json:"release_prepared"`
-	ID                     string   `json:"id"`
-	GroupID                string   `json:"group_id"`
-	Name                   string   `json:"name"`
-	BackupMode             string   `json:"backup_mode"`
-	CORSOrigins            []string `json:"cors_origins"`
-	Status                 string   `json:"status"`
-	RetentionState         string   `json:"retention_state"`
-	HostPort               int      `json:"host_port"`
-	ContainerID            string   `json:"container_id"`
-	Domain                 string   `json:"domain"`
-	DiskLimitMB            int      `json:"disk_limit_mb"`
-	BackupPurgeAfter       *string  `json:"backup_purge_after"`
-	StoppedAt              *string  `json:"stopped_at"`
-	LastErrorMessage       string   `json:"last_error_message"`
-	CurrentVersionID       string   `json:"current_version_id"`
-	CurrentGeneration      string   `json:"current_generation"`
-	CurrentStorageSnapshot string   `json:"current_storage_snapshot"`
-	CreatedAt              string   `json:"created_at"`
-	UpdatedAt              string   `json:"updated_at"`
+	Image                   string   `json:"image"`
+	ImageName               string   `json:"image_name"`
+	ImageVersion            string   `json:"image_version"`
+	ImageDigest             string   `json:"image_digest"`
+	ReleasePrepared         bool     `json:"release_prepared"`
+	ID                      string   `json:"id"`
+	GroupID                 string   `json:"group_id"`
+	Name                    string   `json:"name"`
+	BackupMode              string   `json:"backup_mode"`
+	CORSOrigins             []string `json:"cors_origins"`
+	Status                  string   `json:"status"`
+	RetentionState          string   `json:"retention_state"`
+	HostPort                int      `json:"host_port"`
+	ContainerID             string   `json:"container_id"`
+	Domain                  string   `json:"domain"`
+	DefaultDomain           string   `json:"default_domain"`
+	DomainDNSManaged        bool     `json:"domain_dns_managed"`
+	DomainCertMode          string   `json:"domain_cert_mode"`
+	DomainCertModeEffective string   `json:"domain_cert_mode_effective"`
+	DomainTLSConfigured     bool     `json:"domain_tls_configured"`
+	DiskLimitMB             int      `json:"disk_limit_mb"`
+	BackupPurgeAfter        *string  `json:"backup_purge_after"`
+	StoppedAt               *string  `json:"stopped_at"`
+	LastErrorMessage        string   `json:"last_error_message"`
+	CurrentVersionID        string   `json:"current_version_id"`
+	CurrentGeneration       string   `json:"current_generation"`
+	CurrentStorageSnapshot  string   `json:"current_storage_snapshot"`
+	CreatedAt               string   `json:"created_at"`
+	UpdatedAt               string   `json:"updated_at"`
 }
 
 type stopInstanceRequest struct {
@@ -391,6 +395,37 @@ func handleCreateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	requestedCertMode := ingress.CertModeAuto
+	if req.DomainCertMode != nil {
+		requestedCertMode, err = normalizeDomainCertMode(*req.DomainCertMode)
+		if err != nil {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	tlsCert := stringPointerValue(req.DomainTLSCert)
+	tlsKey := stringPointerValue(req.DomainTLSKey)
+	if normalizedDomain == "" {
+		if tlsCert != "" || tlsKey != "" {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_tls_cert and domain_tls_key require a domain"})
+			return
+		}
+		if requestedCertMode != ingress.CertModeAuto {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_cert_mode requires a domain"})
+			return
+		}
+	} else {
+		if tlsCert != "" || tlsKey != "" {
+			if err := ingress.ValidateOriginCertificate(tlsCert, tlsKey, normalizedDomain); err != nil {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if requestedCertMode == ingress.CertModeOrigin && (tlsCert == "" || tlsKey == "") {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": ingress.ErrOriginCertRequired.Error()})
+			return
+		}
+	}
 	normalizedBackupMode, err := normalizeBackupMode(req.BackupMode)
 	if err != nil {
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -468,19 +503,6 @@ func handleCreateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	if err := applyDNSCreatePolicy(ctx, opts, normalizedDomain, host.IP); err != nil {
-		switch {
-		case errors.Is(err, errDNSDomainRequired):
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		case errors.Is(err, errDNSProviderUnavailable):
-			common.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-		case errors.Is(err, errDNSModeInvalid):
-			common.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-		default:
-			common.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		}
-		return
-	}
 	hostPort, err := resolveInstanceHostPort(ctx, services, req.GroupID, req.HostPort)
 	if err != nil {
 		switch {
@@ -492,6 +514,14 @@ func handleCreateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 			common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		}
 		return
+	}
+
+	cfg := ingress.FromSettings()
+	if cfg.Enabled {
+		if err := cfg.Validate(); err != nil {
+			common.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 
 	instance := &domain.Instance{
@@ -508,6 +538,8 @@ func handleCreateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 		HostPort:               hostPort,
 		ContainerID:            req.ContainerID,
 		Domain:                 normalizedDomain,
+		DomainTLSCert:          tlsCert,
+		DomainTLSKey:           tlsKey,
 		DiskLimitMB:            req.DiskLimitMB,
 		LastErrorMessage:       req.LastErrorMessage,
 		CurrentVersionID:       req.CurrentVersionID,
@@ -522,7 +554,44 @@ func handleCreateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 		instance.RetentionState = domain.RetentionStateActive
 	}
 
+	defaultDomain := ""
+	if autoBase, ok := ingress.AutoDefaultBase(ctx); ok {
+		instance.ID = pbcore.GenerateDefaultRandomId()
+		generated, err := ingress.GenerateDefaultDomain(instance.ID, autoBase)
+		if err != nil {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := ingress.UpsertDefaultDomain(ctx, generated, host.IP); err != nil {
+			common.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		defaultDomain = generated
+	}
+	domainManaged := false
+	if normalizedDomain != "" {
+		managed, certMode, err := ingress.SyncCustomDomain(ctx, normalizedDomain, host.IP, requestedCertMode, tlsCert != "" && tlsKey != "")
+		if err != nil {
+			if defaultDomain != "" {
+				_ = ingress.DeleteDomainRecord(ctx, defaultDomain)
+			}
+			writeDomainError(w, err)
+			return
+		}
+		domainManaged = managed
+		_ = certMode
+	}
+	instance.DefaultDomain = defaultDomain
+	instance.DomainDNSManaged = domainManaged
+	instance.DomainCertMode = requestedCertMode
+
 	if err := services.Instances.SaveInstance(ctx, instance); err != nil {
+		if defaultDomain != "" {
+			_ = ingress.DeleteDomainRecord(ctx, defaultDomain)
+		}
+		if domainManaged && normalizedDomain != "" {
+			_ = ingress.DeleteDomainRecord(ctx, normalizedDomain)
+		}
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -682,73 +751,44 @@ func buildCreateWarnings(
 
 func loadInstancePrecheckConfig() instancePrecheckConfig {
 	return instancePrecheckConfig{
-		Enabled:          envBoolWithDefault("POCKETCARGO_INSTANCE_PRECHECK_WARNINGS", true),
-		CPUMilliCapacity: envInt("POCKETCARGO_PRECHECK_CPU_CAPACITY_MILLICORES"),
-		MemoryMBCapacity: envInt("POCKETCARGO_PRECHECK_MEMORY_CAPACITY_MB"),
-		DiskMBCapacity:   envInt("POCKETCARGO_PRECHECK_DISK_CAPACITY_MB"),
-		DefaultCPUMilli:  envInt("POCKETCARGO_PRECHECK_DEFAULT_CPU_MILLICORES"),
-		DefaultMemoryMB:  envInt("POCKETCARGO_PRECHECK_DEFAULT_MEMORY_MB"),
-		DefaultDiskMB:    envInt("POCKETCARGO_PRECHECK_DEFAULT_DISK_MB"),
+		Enabled:          settings.Bool(settings.KeyRuntimePrecheckWarnings),
+		CPUMilliCapacity: settings.Int(settings.KeyRuntimePrecheckCPUCapacity),
+		MemoryMBCapacity: settings.Int(settings.KeyRuntimePrecheckMemoryCap),
+		DiskMBCapacity:   settings.Int(settings.KeyRuntimePrecheckDiskCap),
+		DefaultCPUMilli:  settings.Int(settings.KeyRuntimePrecheckDefaultCPU),
+		DefaultMemoryMB:  settings.Int(settings.KeyRuntimePrecheckDefaultMemory),
+		DefaultDiskMB:    settings.Int(settings.KeyRuntimePrecheckDefaultDisk),
 	}
 }
 
-func envInt(name string) int {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
-		return 0
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 0 {
-		return 0
-	}
-	return value
-}
-
-func envBoolWithDefault(name string, fallback bool) bool {
-	raw := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
-	if raw == "" {
-		return fallback
-	}
-	switch raw {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	default:
-		return fallback
-	}
-}
-
-var (
-	errDNSDomainRequired      = errors.New("domain is required when dns mode is cloudflare")
-	errDNSProviderUnavailable = errors.New("dns mode is cloudflare but provider is not configured")
-	errDNSModeInvalid         = errors.New("invalid dns mode: supported values are none, manual, cloudflare")
-)
-
-func applyDNSCreatePolicy(ctx context.Context, opts RegisterOptions, domain string, targetIP string) error {
-	mode := strings.ToLower(strings.TrimSpace(opts.DNSMode))
+func normalizeDomainCertMode(raw string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
 	if mode == "" {
-		mode = "none"
+		return ingress.CertModeAuto, nil
 	}
-
 	switch mode {
-	case "none":
-		return nil
-	case "manual":
-		return nil
-	case "cloudflare":
-		if strings.TrimSpace(domain) == "" {
-			return errDNSDomainRequired
-		}
-		if opts.DNSUpserter == nil || !opts.DNSUpserter.Enabled() {
-			return errDNSProviderUnavailable
-		}
-		if err := opts.DNSUpserter.UpsertARecord(ctx, domain, targetIP); err != nil {
-			return fmt.Errorf("dns upsert failed: %w", err)
-		}
-		return nil
+	case ingress.CertModeAuto, ingress.CertModeHTTP01, ingress.CertModeDNS01, ingress.CertModeOrigin:
+		return mode, nil
 	default:
-		return errDNSModeInvalid
+		return "", fmt.Errorf("%w: use auto, http01, dns01, or origin", ingress.ErrInvalidCertMode)
+	}
+}
+
+func stringPointerValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}
+
+func writeDomainError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ingress.ErrInvalidCertMode),
+		errors.Is(err, ingress.ErrOriginCertRequired),
+		errors.Is(err, ingress.ErrDNS01RequiresManaged):
+		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	default:
+		common.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 	}
 }
 
@@ -1682,6 +1722,7 @@ func handleUpdateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 
 	targetGroupID := instance.GroupID
+	targetGroup := currentGroup
 	if req.ImageID != nil {
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "image selection is only supported when creating an instance"})
 		return
@@ -1701,6 +1742,7 @@ func handleUpdateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 			return
 		}
 		targetGroupID = req.GroupID
+		targetGroup = nextGroup
 	}
 
 	if req.HostPort != 0 {
@@ -1758,13 +1800,88 @@ func handleUpdateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if req.ContainerID != "" {
 		instance.ContainerID = req.ContainerID
 	}
-	if req.Domain != nil {
-		normalizedDomain, err := normalizeDomain(*req.Domain)
-		if err != nil {
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
+	domainInputChanged := req.Domain != nil || req.DomainCertMode != nil || req.DomainTLSCert != nil || req.DomainTLSKey != nil
+	oldDomain := instance.Domain
+	oldDomainManaged := instance.DomainDNSManaged
+	if domainInputChanged {
+		desiredDomain := instance.Domain
+		if req.Domain != nil {
+			normalizedDomain, err := normalizeDomain(*req.Domain)
+			if err != nil {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			desiredDomain = normalizedDomain
 		}
-		instance.Domain = normalizedDomain
+		desiredMode := strings.TrimSpace(instance.DomainCertMode)
+		if req.DomainCertMode != nil {
+			normalizedMode, err := normalizeDomainCertMode(*req.DomainCertMode)
+			if err != nil {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			desiredMode = normalizedMode
+		}
+		if desiredMode == "" {
+			desiredMode = ingress.CertModeAuto
+		}
+		desiredCert := strings.TrimSpace(instance.DomainTLSCert)
+		if req.DomainTLSCert != nil {
+			desiredCert = stringPointerValue(req.DomainTLSCert)
+		}
+		desiredKey := strings.TrimSpace(instance.DomainTLSKey)
+		if req.DomainTLSKey != nil {
+			desiredKey = stringPointerValue(req.DomainTLSKey)
+		}
+		if desiredDomain == "" {
+			if req.Domain != nil {
+				desiredCert = ""
+				desiredKey = ""
+				desiredMode = ingress.CertModeAuto
+			} else if desiredCert != "" || desiredKey != "" {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_tls_cert and domain_tls_key require a domain"})
+				return
+			} else if desiredMode != ingress.CertModeAuto {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "domain_cert_mode requires a domain"})
+				return
+			}
+		} else {
+			if desiredCert != "" || desiredKey != "" {
+				if err := ingress.ValidateOriginCertificate(desiredCert, desiredKey, desiredDomain); err != nil {
+					common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+			}
+			if desiredMode == ingress.CertModeOrigin && (desiredCert == "" || desiredKey == "") {
+				common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": ingress.ErrOriginCertRequired.Error()})
+				return
+			}
+		}
+		instance.Domain = desiredDomain
+		instance.DomainCertMode = desiredMode
+		instance.DomainTLSCert = desiredCert
+		instance.DomainTLSKey = desiredKey
+		instance.DomainDNSManaged = false
+		if desiredDomain != "" {
+			cfg := ingress.FromSettings()
+			if cfg.Enabled {
+				if err := cfg.Validate(); err != nil {
+					common.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+					return
+				}
+			}
+			host, err := services.Hosts.GetHost(ctx, targetGroup.HostID)
+			if err != nil {
+				common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "unable to load instance host"})
+				return
+			}
+			managed, _, err := ingress.SyncCustomDomain(ctx, desiredDomain, host.IP, desiredMode, desiredCert != "" && desiredKey != "")
+			if err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			instance.DomainDNSManaged = managed
+		}
 	}
 	if req.DiskLimitMB != 0 {
 		instance.DiskLimitMB = req.DiskLimitMB
@@ -1793,6 +1910,9 @@ func handleUpdateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}); err != nil {
 		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
+	}
+	if oldDomainManaged && oldDomain != "" && oldDomain != instance.Domain {
+		_ = ingress.DeleteDomainRecord(ctx, oldDomain)
 	}
 
 	common.WriteJSON(w, http.StatusOK, mapInstance(instance))
@@ -1832,31 +1952,46 @@ func ensureHostPortAvailableForUpdate(
 }
 
 func mapInstance(instance *domain.Instance) instanceResponse {
+	requestedCertMode := strings.TrimSpace(instance.DomainCertMode)
+	effectiveCertMode := ""
+	if instance.Domain != "" {
+		if requestedCertMode == "" {
+			requestedCertMode = ingress.CertModeAuto
+		}
+		effectiveCertMode = ingress.ResolveCustomCertMode(instance)
+	} else {
+		requestedCertMode = ""
+	}
 	return instanceResponse{
-		Image:                  instance.Image,
-		ImageName:              instance.ImageName,
-		ImageVersion:           instance.ImageVersion,
-		ImageDigest:            instance.ImageDigest,
-		ReleasePrepared:        instance.ReleasePrepared,
-		ID:                     instance.ID,
-		GroupID:                instance.GroupID,
-		Name:                   instance.Name,
-		BackupMode:             normalizeBackupModeOrDefault(instance.BackupMode),
-		CORSOrigins:            parseSerializedCORSOrigins(instance.CORSOrigins),
-		Status:                 string(instance.Status),
-		RetentionState:         string(instance.RetentionState),
-		HostPort:               instance.HostPort,
-		ContainerID:            instance.ContainerID,
-		Domain:                 instance.Domain,
-		DiskLimitMB:            instance.DiskLimitMB,
-		BackupPurgeAfter:       timePtrString(instance.BackupPurgeAfter),
-		StoppedAt:              timePtrString(instance.StoppedAt),
-		LastErrorMessage:       instance.LastErrorMessage,
-		CurrentVersionID:       instance.CurrentVersionID,
-		CurrentGeneration:      instance.CurrentGeneration,
-		CurrentStorageSnapshot: instance.CurrentStorageSnapshot,
-		CreatedAt:              instance.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:              instance.UpdatedAt.UTC().Format(time.RFC3339),
+		Image:                   instance.Image,
+		ImageName:               instance.ImageName,
+		ImageVersion:            instance.ImageVersion,
+		ImageDigest:             instance.ImageDigest,
+		ReleasePrepared:         instance.ReleasePrepared,
+		ID:                      instance.ID,
+		GroupID:                 instance.GroupID,
+		Name:                    instance.Name,
+		BackupMode:              normalizeBackupModeOrDefault(instance.BackupMode),
+		CORSOrigins:             parseSerializedCORSOrigins(instance.CORSOrigins),
+		Status:                  string(instance.Status),
+		RetentionState:          string(instance.RetentionState),
+		HostPort:                instance.HostPort,
+		ContainerID:             instance.ContainerID,
+		Domain:                  instance.Domain,
+		DefaultDomain:           instance.DefaultDomain,
+		DomainDNSManaged:        instance.DomainDNSManaged,
+		DomainCertMode:          requestedCertMode,
+		DomainCertModeEffective: effectiveCertMode,
+		DomainTLSConfigured:     strings.TrimSpace(instance.DomainTLSCert) != "" && strings.TrimSpace(instance.DomainTLSKey) != "",
+		DiskLimitMB:             instance.DiskLimitMB,
+		BackupPurgeAfter:        timePtrString(instance.BackupPurgeAfter),
+		StoppedAt:               timePtrString(instance.StoppedAt),
+		LastErrorMessage:        instance.LastErrorMessage,
+		CurrentVersionID:        instance.CurrentVersionID,
+		CurrentGeneration:       instance.CurrentGeneration,
+		CurrentStorageSnapshot:  instance.CurrentStorageSnapshot,
+		CreatedAt:               instance.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:               instance.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

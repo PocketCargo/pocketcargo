@@ -61,6 +61,12 @@ for mapping in /etc/subuid /etc/subgid; do
 done
 [[ -x /usr/bin/rootlesskit && -x /usr/bin/newuidmap && -x /usr/bin/newgidmap ]] || { echo 'Missing packaged user namespace tools.' >&2; exit 1; }
 modprobe nf_tables
+# Allow the rootless Docker daemon to publish Traefik on ports 80/443.
+install -d -m 0755 /etc/sysctl.d
+cat >/etc/sysctl.d/99-pocketcargo-ingress.conf <<'EOF'
+net.ipv4.ip_unprivileged_port_start=80
+EOF
+sysctl -p /etc/sysctl.d/99-pocketcargo-ingress.conf >/dev/null 2>&1 || sysctl -w net.ipv4.ip_unprivileged_port_start=80 >/dev/null 2>&1 || true
 loginctl enable-linger "$owner"
 systemctl start "user@$(id -u "$owner").service"
 key_base64='@@KEY@@'

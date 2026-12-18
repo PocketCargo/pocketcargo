@@ -36,6 +36,11 @@ type Instance struct {
 	HostPort               int
 	ContainerID            string
 	Domain                 string
+	DefaultDomain          string
+	DomainDNSManaged       bool
+	DomainCertMode         string
+	DomainTLSCert          string
+	DomainTLSKey           string
 	DiskLimitMB            int
 	BackupPurgeAfter       *time.Time
 	StoppedAt              *time.Time

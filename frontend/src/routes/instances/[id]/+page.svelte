@@ -70,6 +70,10 @@
   let restoreLoading = $state(false);
 
   let domainInput = $state('');
+  let domainCertModeInput = $state('auto');
+  let domainCertInput = $state('');
+  let domainKeyInput = $state('');
+  let clearOriginCertInput = $state(false);
   let corsInput = $state('');
   let backupModeInput = $state<BackupMode>('daily_full');
   let envKeyInput = $state('');
@@ -130,6 +134,10 @@
     }
     instance = loaded;
     domainInput = loaded.domain || '';
+    domainCertModeInput = loaded.domain_cert_mode || 'auto';
+    domainCertInput = '';
+    domainKeyInput = '';
+    clearOriginCertInput = false;
     corsInput = (loaded.cors_origins || []).join(', ');
     backupModeInput = loaded.backup_mode || 'daily_full';
 
@@ -191,11 +199,39 @@
     }
   }
 
+  async function waitForInstanceStatus(id: string, wanted: string[], timeoutMs = 180000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const current = await getInstance(id);
+      if (!current) throw new Error('Instance was removed while waiting for its task');
+      instance = current;
+      if (current.status === 'error') throw new Error(current.last_error_message || 'Instance action failed');
+      if (wanted.includes(current.status)) return current;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error('Timed out waiting for the instance task to finish');
+  }
+
+  async function waitForReleaseReady(id: string, timeoutMs = 180000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const current = await getInstance(id);
+      if (!current) throw new Error('Instance was removed while waiting for release preparation');
+      instance = current;
+      if (current.status === 'error') throw new Error(current.last_error_message || 'Release preparation failed');
+      if (current.release_prepared && current.container_id) return current;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error('Timed out waiting for release preparation');
+  }
+
   async function handleStart() {
     if (!instance) return;
     await withAction(async () => {
       await startInstance(instance.id);
       message = 'Start queued';
+      await waitForInstanceStatus(instance.id, ['running']);
+      message = 'Instance is running';
     });
   }
 
@@ -204,6 +240,8 @@
     await withAction(async () => {
       await restartInstance(instance.id);
       message = 'Restart queued';
+      await waitForInstanceStatus(instance.id, ['running']);
+      message = 'Instance is running';
     });
   }
 
@@ -212,6 +250,8 @@
     await withAction(async () => {
       await stopInstance(instance.id);
       message = 'Stop queued';
+      await waitForInstanceStatus(instance.id, ['stopped']);
+      message = 'Instance is stopped';
     });
   }
 
@@ -230,9 +270,22 @@
     error = '';
     message = '';
     try {
-      await updateInstance(instance.id, { domain: domainInput.trim().toLowerCase() });
+      const patch: Parameters<typeof updateInstance>[1] = {
+        domain: domainInput.trim().toLowerCase(),
+        domain_cert_mode: domainCertModeInput
+      };
+      const trimmedCert = domainCertInput.trim();
+      const trimmedKey = domainKeyInput.trim();
+      if (clearOriginCertInput) {
+        patch.domain_tls_cert = '';
+        patch.domain_tls_key = '';
+      } else if (trimmedCert || trimmedKey) {
+        patch.domain_tls_cert = trimmedCert;
+        patch.domain_tls_key = trimmedKey;
+      }
+      await updateInstance(instance.id, patch);
       await updateInstanceCorsOrigins(instance.id, corsInput.trim());
-      message = 'Domain and CORS saved';
+      message = 'Domain, TLS, and CORS saved. Restart the instance to apply ingress changes.';
       await refreshAll();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to save settings';
@@ -313,7 +366,9 @@
       if (resp.warning) {
         message = `Draft published. ${resp.warning}`;
       } else if (resp.task_id && resp.runtime_action) {
-        message = `Release queued (${resp.task_id}). Refresh after completion${imageChange ? ', then start the instance' : ''}.`;
+        message = `Release queued (${resp.task_id}); waiting for preparation...`;
+        await waitForReleaseReady(instance.id);
+        message = 'Release prepared. Start the instance when ready.';
       } else {
         message = 'Draft published';
       }
@@ -545,14 +600,14 @@
     {#if !instance.container_id && !instance.current_version_id}
       <Alert data-testid="instance-first-release-required">
         <AlertTitle>Publish the first release before starting</AlertTitle>
-        <AlertDescription>Under Releases, save the current image to a draft, then select Publish Draft. Start becomes available after preparation completes.</AlertDescription>
+        <AlertDescription>Use Draft image → Save to Draft below, then click Publish Draft under Releases. Start becomes available after release preparation completes.</AlertDescription>
       </Alert>
     {/if}
 
     <Card.Root>
       <Card.Header>
         <Card.Title>Runtime settings</Card.Title>
-        <Card.Description>Domain and CORS settings for this instance.</Card.Description>
+        <Card.Description>Domain, ingress TLS, and CORS settings for this instance.</Card.Description>
       </Card.Header>
       <Card.Content class="space-y-4">
         <div class="space-y-2 rounded-xl border p-3" data-testid="instance-runtime-image">
@@ -560,9 +615,72 @@
           <p class="text-muted-foreground break-all font-mono text-xs">{instance.image_digest || instance.image || 'Uses the installation default image.'}</p>
           <p class="text-muted-foreground text-xs">The active release selects this image. Catalog changes do not update an existing release.</p>
         </div>
+        {#if instance.default_domain}
+          <div class="space-y-1 rounded-xl border p-3" data-testid="instance-default-domain">
+            <p class="text-xs font-medium">Default domain</p>
+            <p class="break-all font-mono text-sm">{instance.default_domain}</p>
+            <p class="text-muted-foreground text-xs">Managed automatically with Cloudflare DNS-01. This record is removed when the instance is deleted.</p>
+          </div>
+        {/if}
         <div class="space-y-2">
-          <Label for="instance-domain">Domain</Label>
+          <Label for="instance-domain">Custom domain</Label>
           <Input id="instance-domain" bind:value={domainInput} placeholder="app.example.com" data-testid="instance-runtime-domain" />
+          <p class="text-muted-foreground text-xs">
+            {#if instance.domain_dns_managed}
+              Cloudflare manages the A record for this domain. DNS-01 is available with or without Cloudflare Proxy (use Full (strict) when proxied).
+            {:else}
+              Point this domain to the VPS IP manually. Use HTTP-01 for DNS-only access, or upload a Cloudflare Origin Certificate for proxied access (Full (strict)).
+            {/if}
+          </p>
+        </div>
+        <div class="space-y-2">
+          <Label for="instance-domain-cert-mode">Certificate mode</Label>
+          <select
+            id="instance-domain-cert-mode"
+            bind:value={domainCertModeInput}
+            data-testid="instance-runtime-domain-cert-mode"
+            class="border-input bg-background ring-offset-background flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+          >
+            <option value="auto">Auto (DNS-01 when managed, else Origin certificate if uploaded, else HTTP-01)</option>
+            <option value="dns01">DNS-01 (Cloudflare token required)</option>
+            <option value="http01">HTTP-01 (DNS-only direct access)</option>
+            <option value="origin">Origin certificate (Cloudflare Proxy / Full strict)</option>
+          </select>
+          {#if instance.domain_cert_mode_effective}
+            <p class="text-muted-foreground text-xs">Effective mode: <span class="font-mono">{instance.domain_cert_mode_effective}</span></p>
+          {/if}
+        </div>
+        <div class="space-y-2 rounded-xl border p-3">
+          <div class="flex items-center justify-between gap-2">
+            <Label for="instance-domain-cert">Origin certificate</Label>
+            {#if instance.domain_tls_configured}
+              <Badge variant="secondary">Configured</Badge>
+            {/if}
+          </div>
+          <textarea
+            id="instance-domain-cert"
+            bind:value={domainCertInput}
+            rows="3"
+            placeholder="-----BEGIN CERTIFICATE-----"
+            data-testid="instance-runtime-domain-tls-cert"
+            class="border-input bg-background ring-offset-background flex w-full rounded-md border px-3 py-2 font-mono text-xs focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+          ></textarea>
+          <Label for="instance-domain-key">Origin certificate private key</Label>
+          <textarea
+            id="instance-domain-key"
+            bind:value={domainKeyInput}
+            rows="3"
+            placeholder="-----BEGIN PRIVATE KEY-----"
+            data-testid="instance-runtime-domain-tls-key"
+            class="border-input bg-background ring-offset-background flex w-full rounded-md border px-3 py-2 font-mono text-xs focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+          ></textarea>
+          <p class="text-muted-foreground text-xs">Paste a Cloudflare Origin Certificate and its private key. Existing values are never returned; leave both blank to keep them.</p>
+          {#if instance.domain_tls_configured}
+            <label class="flex items-center gap-2 text-xs">
+              <input type="checkbox" bind:checked={clearOriginCertInput} data-testid="instance-runtime-domain-tls-clear" />
+              Remove uploaded origin certificate
+            </label>
+          {/if}
         </div>
         <div class="space-y-2">
           <Label for="instance-cors">CORS origins</Label>
@@ -574,6 +692,7 @@
             class="border-input bg-background ring-offset-background flex w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
           ></textarea>
         </div>
+        <p class="text-muted-foreground text-xs">Domain and certificate changes are applied the next time the instance starts or restarts.</p>
         <Button onclick={handleSaveDomainAndCors} disabled={saveLoading} data-testid="instance-runtime-save">
           <Save class="size-4" />
           Save Domain/CORS
@@ -620,9 +739,14 @@
               <Button variant="outline" onclick={handleSubmitVersion} disabled={actionLoading}>
                 Submit Draft
               </Button>
-              <Button onclick={handlePublishVersion} disabled={actionLoading || instance.status === 'migrating' || (imageChange && instance.status !== 'stopped' && instance.status !== 'error')}>
+              <Button onclick={handlePublishVersion} disabled={actionLoading || instance.status === 'migrating' || (imageChange && instance.status !== 'stopped' && instance.status !== 'error')} data-testid="instance-release-publish">
                 Publish Draft
               </Button>
+            </div>
+          {:else}
+            <div class="flex flex-wrap items-center gap-3">
+              <Button disabled data-testid="instance-release-publish">Publish Draft</Button>
+              <span class="text-muted-foreground text-sm">No draft yet. Use <strong>Draft image → Save to Draft</strong> below to create one.</span>
             </div>
           {/if}
         </section>

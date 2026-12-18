@@ -196,7 +196,7 @@
                 </Table.Cell>
                 <Table.Cell>{vpsName(item)}</Table.Cell>
                 <Table.Cell>{item.backup_mode}</Table.Cell>
-                <Table.Cell>{item.domain || '-'}</Table.Cell>
+                <Table.Cell>{item.domain || item.default_domain || '-'}</Table.Cell>
                 <Table.Cell>{item.host_port || '-'}</Table.Cell>
                 <Table.Cell class="text-right">
                   <Button size="sm" variant="outline" href={`/instances/${item.id}`}>
