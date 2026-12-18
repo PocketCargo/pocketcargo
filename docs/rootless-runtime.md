@@ -67,16 +67,20 @@ via the child environment; unrelated inherited AWS settings are removed. Child
 output is discarded to avoid logging credentials printed by upstream tools;
 unexpected exits are logged without child diagnostics.
 
-The runtime image recipe has been built and the container agent/backup/restore
-chain verified on an isolated Linux host. Full deployment still requires image
-publication and a persisted image UID/GID contract. DigitalOcean provisioning resolves versioned release assets by default, with an
-operator-supplied bootstrap manifest available for private/offline use. Live
-provider acceptance is tracked separately from isolated host tests. Cold installation and the complete
-ordinary-user attach/backup/restore chain are validated on Ubuntu 26.04 amd64.
-A real DigitalOcean `ubuntu-24-04-x64` Droplet is validated through first boot,
-ordinary-user initialization, agent readiness and deletion; the full application
-and backup matrix was not repeated there. Other architectures and machine-reboot
-recovery have not been exercised in this acceptance run.
+The runtime image is published with `v0.1.0`, and the container
+agent/backup/restore chain was verified on an isolated Linux host. A persisted
+image UID/GID contract is still a later phase. DigitalOcean provisioning resolves
+versioned release assets by default, with an operator-supplied bootstrap manifest
+available for private/offline use. Live provider acceptance is tracked separately
+from isolated host tests. Cold installation and ordinary-user attach/lifecycle
+were validated on Ubuntu 24.04 amd64 using the public `v0.1.0` assets. The complete
+ordinary-user attach/backup/restore chain was validated earlier on Ubuntu 26.04
+amd64; the full backup/restore matrix was not repeated on the 24.04 `v0.1.0`
+acceptance host. A real DigitalOcean `ubuntu-24-04-x64` Droplet is validated
+through first boot, ordinary-user initialization, agent readiness and deletion;
+the full application and backup matrix was not repeated there. Other
+architectures and machine-reboot recovery have not been exercised in this
+acceptance run.
 
 ## Mapped data and instance execution
 
@@ -173,6 +177,11 @@ pocketcargo host install --user pcops --public-key-file /path/to/operator.pub --
 sudo pocketcargo host install --user pcops --public-key-file /path/to/operator.pub
 ```
 
+Preparation also persists `net.ipv4.ip_unprivileged_port_start=80` so the
+rootless Traefik ingress proxy can publish ports 80 and 443. Existing hosts
+prepared before this value was added need an administrator to apply the sysctl
+before using instance ingress.
+
 Preparation installs user-namespace/network dependencies, creates the dedicated
 account if needed, checks subordinate UID/GID ranges, and enables its lingering
 user manager. It preserves existing SSH keys and rejects privileged existing
@@ -218,13 +227,32 @@ and repair. On an already working Rootless installation, `host init --tools-imag
 manifest. Repeating it reuses the daemon. The tools image must already be available
 on this daemon for this manual path. Release-based init prepares it automatically.
 
-Configure the control plane's backup agent admin URL and HMAC secret, then open
-**Add host → Connect existing host**. Use its ordinary owner's SSH private key,
-check the host, verify the displayed SSH fingerprint against an independent source,
-and attach. Local mode uses the control plane process's ordinary account and is
-available only on native Linux. The UI never requests an administrator password.
-The API routes are `POST /api/vps/attach/doctor` (read-only),
-`POST /api/vps/attach`, and `POST /api/vps/{id}/retry-attach`.
+### Controller-managed bootstrap
+
+The **Add host → Initialize a new server** flow can prepare a fresh VPS from
+its initial administrator password or private key. The controller connects over
+SSH, records or verifies the host fingerprint, installs the release binary, runs
+`host install`, generates a dedicated `pcops` key, runs `host init`, and then
+attaches the host. The tools image is resolved from the controller's release
+manifest; the UI does not ask for a digest.
+
+By default the controller replaces the initial credentials with its generated
+runtime-owner key and a recovery password, then disables password and root SSH.
+The generated public/private key and recovery password are available from
+`GET /api/vps/{id}/credentials` (authenticated; responses are `no-store`). The
+initial credentials are not retained after successful
+bootstrap. The local **Prepare this machine** option uses a local administrator
+SSH login to create the same separate `pcops` runtime; it does not use the
+control-plane service account as the runtime owner.
+
+The attach API remains available for existing hosts and automation, but the
+Add host UI no longer exposes a separate “attach prepared host” mode. Existing
+hosts can still use the attach and retry endpoints. Local mode requires the
+control-plane process account to already have a prepared Rootless runtime.
+
+The API routes are `POST /api/vps/bootstrap` (fresh server),
+`POST /api/vps/attach/doctor` (read-only), `POST /api/vps/attach`,
+`POST /api/vps/{id}/retry-attach`, and `GET /api/vps/{id}/credentials`.
 
 Attach discovers the runtime through the explicit owner socket and optional local
 manifest, saves the profile, and installs the container agent. It marks the host

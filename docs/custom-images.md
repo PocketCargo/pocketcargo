@@ -4,7 +4,9 @@ Use **Settings → Custom images** to add applications and their deployable vers
 
 When creating an instance, choose the application and version. PocketCargo copies the name, version, and image reference onto the instance. Editing or deleting a catalog entry does not change those saved values. Existing instances select upgrades through a release draft, rather than by directly editing the instance's image fields. Releases snapshot the image together with JS hooks, migrations, and environment variables.
 
-The built-in **PocketBase (default)** choice uses `POCKETCARGO_INSTANCE_IMAGE`, falling back to `ghcr.io/muchobien/pocketbase:latest`. New instances save that reference too. Instances created before the custom-image migration use the runtime's global default until an image is recorded by a release.
+The built-in **PocketBase (default)** choice uses `POCKETCARGO_INSTANCE_IMAGE` (or the `runtime.instance_image` setting), falling back to `ghcr.io/pocketcargo/pocketbase:v0.40.6`. New instances save that reference too. Instances created before the custom-image migration use the runtime's global default until an image is recorded by a release.
+
+The **Settings → Images** page can query a public OCI/Docker registry for available semantic-version tags (`GET /api/settings/images/discover?repository=...`, for example `ghcr.io/pocketcargo/pocketbase`). Discovered versions can be added individually or all at once to the catalog. Per-architecture tags (such as `-amd64` or `-arm64`) are ignored. Discovery and catalog updates never change existing instances or releases: an instance keeps its saved image until an explicit Draft image → Publish Draft flow is completed.
 
 ## Runtime contract
 
@@ -66,6 +68,7 @@ All endpoints require PocketCargo user authentication. Catalog entries are scope
 | PUT | `/api/settings/images/:id` | Replace an entry's name, version, and reference |
 | DELETE | `/api/settings/images/:id` | Remove an entry from future deployment choices |
 | PUT | `/api/instances/:id/versions/draft/image` | Stage `{ "image_id": "..." }` or `{ "use_current": true }` |
+| GET | `/api/settings/images/discover?repository=...` | List semantic-version tags available in a public registry repository |
 | POST | `/api/instances/:id/versions/:versionId/publish` | Publish the draft; image changes queue preparation without immediately changing the active release |
 | POST | `/api/instances/:id/versions/:versionId/rollback` | Restore a retained image/data checkpoint |
 | POST | `/api/instances/:id/versions/:versionId/deploy` | Retry preparation of the current release on a stopped/error instance |

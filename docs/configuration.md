@@ -1,0 +1,87 @@
+# Configuration and secret storage
+
+PocketCargo keeps only bootstrap configuration in the environment:
+
+- `POCKETCARGO_ENV_FILE`
+- `POCKETCARGO_DATA_DIR`
+- `POCKETCARGO_HTTP_ADDR`
+- `POCKETCARGO_MASTER_KEY`, `POCKETCARGO_MASTER_KEY_FILE`, or the legacy
+  `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY`
+- development/deployment switches such as `POCKETCARGO_BACKUP_DRY_RUN` and
+  `POCKETCARGO_LOCAL_NO_SUDO`
+
+Other installation settings are stored in the `app_settings` SQLite collection
+and can be managed from **Settings → Configuration** in the web UI. Existing
+environment values are imported into the database on first startup when no row
+exists; database rows take precedence afterward.
+
+## Managed settings
+
+The settings page is split by section (DNS, Ingress, Backups, Providers,
+Runtime, Release & bootstrap, SSH timeouts, CLI login). It exposes provider
+tokens and DigitalOcean region/size presets, backup storage/agent
+configuration, Traefik ingress options, runtime defaults, release/bootstrap
+assets, SSH timeouts, and CLI login options. The API is:
+
+- `GET /api/settings/config` — returns setting metadata, non-secret values, and
+  secret `configured` status; secret values are never returned.
+- `PUT /api/settings/config` — accepts `{ "values": {...}, "clear": [...] }`.
+  Blank secret fields are left unchanged; use `clear` to remove a stored secret.
+
+The PocketBase collection API is locked; access is only through the
+authenticated settings endpoint.
+
+## Secret encryption
+
+- Non-secret settings are stored as text in `app_settings.value`.
+- Secret settings are encrypted before storage in `app_settings.secret_value`
+  using AES-256-GCM with a random nonce.
+- A key is derived for each setting with HKDF-SHA256 from the installation
+  master key, using the setting key as binding/AAD. Host SSH keys/passwords and
+  secret instance environment variables use purpose-specific derived keys too.
+- Uploaded instance origin certificates are stored in the instance record; the
+  private key is encrypted with a purpose-specific derived key (`instance-domain`)
+  and is never returned by the API.
+- Ciphertexts use `enc:v2:<key-id>:<payload>`. Legacy `enc:v1:` values remain
+  readable with `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` and are upgraded to
+  v2 on startup when that key is present.
+- The master key must stay outside the database and its backups. Losing it makes
+  stored secrets unrecoverable. For production, prefer a `0600` key file via
+  `POCKETCARGO_MASTER_KEY_FILE` and keep an offline backup.
+- Master key rotation supports `POCKETCARGO_MASTER_KEY_PREVIOUS` (comma
+  separated) while old ciphertexts are re-encrypted.
+
+The SQLite file itself is not encrypted; field-level encryption protects secret
+values in database copies and backups, while full-disk protection (for example
+LUKS) remains an optional deployment-level control.
+
+## Instance ingress and domains
+
+PocketCargo prepares a Traefik reverse proxy (`pc-traefik`) in the host's
+rootless Docker runtime and attaches instances with domains to the shared
+`pc-public` Docker network using Traefik labels. Host preparation sets
+`net.ipv4.ip_unprivileged_port_start=80` so the rootless proxy can bind ports
+80 and 443. Existing hosts prepared before this requirement need the sysctl
+applied by an administrator.
+
+Domain behavior depends on the configured Cloudflare DNS settings:
+
+- With a writable Cloudflare token and an accessible zone, instance A records
+  are managed by the control plane. When `ingress.base_domain` is configured,
+  new instances also receive `<instance-id>.<base_domain>` and use Traefik
+  DNS-01. Custom domains use DNS-01 too, whether Cloudflare Proxy is on or off
+  (use Full (strict) when proxied). Managed records are removed when the
+  instance is deleted or its domain changes. With Cloudflare Proxy enabled,
+  the generated hostname must also be covered by the zone's Cloudflare edge
+  certificate: Universal SSL only covers `example.com` and `*.example.com`, so
+  a base like `dev.example.com` produces two-level hostnames that require
+  Total TLS or Advanced Certificate Manager.
+- Without a token or zone permission, no automatic default subdomain is
+  generated. Custom domains are still routed through Traefik: point DNS at the
+  host manually and choose HTTP-01 for DNS-only access, or upload a Cloudflare
+  Origin Certificate and use `origin` mode for proxied access behind Full
+  (strict).
+- Explicit `dns01` mode requires a Cloudflare token that can manage the domain,
+  and explicit `origin` mode requires an uploaded certificate/key pair covering
+  the domain. Domain and certificate changes apply the next time the instance
+  starts or restarts.

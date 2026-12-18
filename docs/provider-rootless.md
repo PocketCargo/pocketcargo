@@ -48,9 +48,10 @@ Obtain Docker static/rootless archives for that architecture and independently
 verify their upstream checksums. The manifest pins the exact local files; it does
 not establish the authenticity of files obtained from an untrusted source.
 
-Until tools images are published, an optional `tools_archive` object with the same
-`path`/`sha256` fields can provide a `docker save` archive. In this case `tools_image`
-may be the local `sha256:` image ID contained in that archive. The controller
+Tools images are published for `v0.1.0`. For offline or private-preview
+provisioning, an optional `tools_archive` object with the same `path`/`sha256`
+fields can still provide a `docker save` archive. In this case `tools_image` may
+be the local `sha256:` image ID contained in that archive. The controller
 checks every asset's regular-file status, checksum and size before saving a new
 provider host; the executable must also be an amd64 ELF file. Bootstrap assets
 are not HTTP API inputs. No private registry authentication is provided.

@@ -29,7 +29,7 @@ Changing application image versions does not change the host's tools pin.
 with trusted-source URLs and SHA256 values. Preparation verifies downloaded bytes
 before building image contexts. The images include PC's license; tools also include
 Litestream's license and source/package notices. These notices do not replace the
-full dependency and contributor rights review required before public distribution.
+full dependency and contributor rights review, which remains outstanding.
 
 ## Automatic installation
 
@@ -103,24 +103,25 @@ before shipping.
 
 ## First public release
 
-Validate the pipeline with a manual `Release` workflow run before pushing the
-first version tag. After the tag is published, verify anonymous release-asset
-download, anonymous `docker pull`, and `host init` on a fresh host.
+`v0.1.0` was published on 2026-12-02. The tag release workflow completed, the
+PC/agent binaries, UI zip, installation manifest and checksums are public, and
+both GHCR packages were made public. The following were verified:
 
-GitHub does not expose an API for changing organization package visibility. After
-the first image push, open the `pocketcargo` and `pocketcargo-tools` package
-settings and change both to **Public**. The release workflow does not change
-repository or package visibility.
+- anonymous release-asset download and checksum verification;
+- anonymous manifest lookup and digest-based image pull;
+- `pocketcargo host init` on a fresh Ubuntu 24.04 amd64 host, including Rootless
+  Docker and the manifest's tools image digest.
 
-Suggested first-release sequence:
+Release acceptance still does not cover a separate control plane attaching a
+remote host over SSH, the real S3/B2 backup and restore matrix, the full
+DigitalOcean provisioning/application/backup matrix on `v0.1.0`, browser and
+static-UI deployment, whole-machine reboot recovery, or the complete
+third-party/contributor rights review.
 
-1. Run `Release` with `workflow_dispatch`; inspect the preview artifact.
-2. Push a canonical tag such as `v0.1.0`.
-3. Confirm the release contains the PC/agent binaries, UI zip, installation
-   manifest and checksums.
-4. Make both GHCR packages public.
-5. Verify anonymous asset download and `docker pull`.
-6. Run `pocketcargo host init` on a fresh Linux host.
+GitHub does not expose an API for changing organization package visibility. For
+future releases, open the `pocketcargo` and `pocketcargo-tools` package settings
+and set both to **Public** after the first image push. The release workflow does
+not change repository or package visibility.
 
 Local development checks (no publishing):
 

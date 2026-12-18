@@ -5,6 +5,43 @@ All notable changes to PocketCargo are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Controller-managed bootstrap for fresh SSH hosts, with initial password or
+  private key, generated runtime-owner credentials, optional credential
+  rotation, and a separate local-machine preparation option.
+- Generated SSH public keys and recovery passwords are available from the
+  authenticated host credentials endpoint.
+- Installation configuration can be stored in the `app_settings` SQLite
+  collection and managed from **Settings → Configuration**. Secret values are
+  encrypted with the master key and redacted from API responses.
+- The **Settings → Images** page can refresh available semantic-version tags
+  from a public container registry and add missing versions to the catalog.
+  Existing instances and releases remain pinned to their saved image until an
+  explicit release draft is published.
+- Configuration settings are grouped into per-section pages, and DigitalOcean
+  regions, sizes, and defaults are editable from **Settings → Configuration →
+  Providers** instead of requiring a frontend rebuild.
+
+### Changed
+
+- The host attach UI no longer asks users to enter a pinned runtime tools image;
+  the controller resolves it from the release manifest and the host runtime
+  manifest.
+- Removed the “Attach a prepared host” mode from the Add host UI. The attach API
+  remains available for existing hosts and automation.
+- Changed the default PocketBase application image to
+  `ghcr.io/pocketcargo/pocketbase:v0.40.6`, built from the official upstream
+  PocketBase release instead of a third-party image.
+- Secret encryption now uses purpose-bound AES-256-GCM v2 ciphertext derived
+  from `POCKETCARGO_MASTER_KEY`/`POCKETCARGO_MASTER_KEY_FILE`; legacy `enc:v1`
+  values remain readable and are upgraded on startup. Host SSH private keys
+  are encrypted at rest as well.
+- Legacy environment configuration is imported into the database on startup
+  when a setting has no stored row; stored values take precedence.
+
 ## [0.1.0] - 2026-12-02
 
 First public release.

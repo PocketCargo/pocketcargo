@@ -53,7 +53,7 @@ graph TD
 
 ```bash
 cp .env.example .env
-# Edit .env — set POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY:
+# Edit .env — set POCKETCARGO_MASTER_KEY:
 #   openssl rand -hex 32
 
 # Create a superuser and a PocketCargo user:
@@ -103,7 +103,7 @@ Implemented (current):
 - vps credential API (`GET /api/vps/:id/credentials`) for generated SSH private key + sudo password retrieval
 - DigitalOcean VPS provisioning through `POST /api/vps` with `provider: "digitalocean"`, `region`, and `provider_size`; set `POCKETCARGO_DIGITALOCEAN_TOKEN` on the control plane (the token needs Droplet create/read/delete and Tag create/read access)
 
-The VPS creation form reads provider presets from `frontend/src/lib/config/vps-providers.ts`. DigitalOcean options include US West (San Francisco), US East (New York), Singapore, and Europe (Frankfurt, Germany), with 512 MB, 1 GB, and 2 GB Basic shared CPU sizes. The default is Singapore with 1 GB RAM. Edit this configuration to change the selectable regions, sizes, or defaults; provider API availability still applies.
+The VPS creation form reads DigitalOcean regions, sizes, and defaults from **Settings → Configuration → Providers** (`provider.digitalocean.regions`, `provider.digitalocean.sizes`, `provider.digitalocean.default_region`, `provider.digitalocean.default_size`). Built-in defaults include US West (San Francisco), US East (New York), Singapore, and Europe (Frankfurt, Germany), with 512 MB, 1 GB, and 2 GB Basic shared CPU sizes and Singapore / 1 GB as defaults. Edit the lists in Settings to change the selectable regions, sizes, or defaults; provider API availability still applies.
 
 ## Instance create rules
 - instance name is normalized to lowercase and validated
@@ -165,7 +165,9 @@ Backup note:
 - completed `daily_full`, `manual`, and `final_on_stop` backups can all be used as restore sources; `final_on_stop` requires its storage snapshot and archive
 
 ## Development
-- required env: `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` (used to encrypt host ssh password at rest)
+- required env: `POCKETCARGO_MASTER_KEY` or `POCKETCARGO_MASTER_KEY_FILE` (encrypts stored secrets at rest; legacy `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` is still accepted)
+- application settings can be managed from **Settings → Configuration** in the UI; legacy environment values are imported into SQLite on startup
+- see [Configuration and secret storage](docs/configuration.md)
 - run tests: `go test ./...`
 
 ## Initialization and Commands
@@ -179,7 +181,7 @@ go run ./cmd/pocketcargo serve --dir ./pb_data
 ```
 
 `init` is interactive and can:
-- generate or set `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY`
+- generate or set `POCKETCARGO_MASTER_KEY` (legacy `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` is still accepted)
 - configure DNS mode (`none`, `manual`, or `cloudflare`)
 - optionally create or update a superuser
 - optionally create or update the single PocketCargo user
@@ -187,7 +189,8 @@ go run ./cmd/pocketcargo serve --dir ./pb_data
 
 Persisted state:
 - PocketBase accounts and app data are stored in `pb_data`
-- PocketCargo runtime config is stored in `./.env` by default
+- bootstrap configuration (env file path, data dir, HTTP address, master key) stays in the environment / key file
+- runtime configuration and secrets are stored in the `app_settings` SQLite collection and managed from **Settings → Configuration**
 - override env file path with `POCKETCARGO_ENV_FILE` or `--env-file` on supported setup commands
 
 Direct setup commands are also available:
@@ -248,10 +251,11 @@ volumes:
 Minimum `.env` for Docker Compose:
 
 ```env
-POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY=<output of: openssl rand -hex 32>
-POCKETCARGO_BACKUP_AGENT_HMAC_SECRET=<output of: openssl rand -hex 32>
+POCKETCARGO_MASTER_KEY=<output of: openssl rand -hex 32>
 POCKETCARGO_BACKUP_AGENT_ADMIN_URL=http://<this-host-ip>:8090
 ```
+
+The backup-agent HMAC secret, object storage credentials, provider tokens and other runtime settings can be saved from **Settings → Configuration** (or supplied as legacy env values and imported on first start).
 
 The named volume inherits the image's UID/GID 65532 data-directory ownership.
 If using a bind mount instead, prepare its ownership for that container identity
@@ -266,7 +270,7 @@ docker compose up -d
 
 ### systemd
 
-After the first release, download the binary for your platform from the [PocketCargo releases page](https://github.com/pocketcargo/pocketcargo/releases), then:
+Download the binary for your platform from the [PocketCargo releases page](https://github.com/pocketcargo/pocketcargo/releases), then:
 
 ```bash
 # Install binary
@@ -278,8 +282,7 @@ sudo chown pocketcargo:pocketcargo /var/lib/pocketcargo
 
 # Create env file
 sudo tee /etc/pocketcargo.env > /dev/null <<EOF
-POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY=<openssl rand -hex 32>
-POCKETCARGO_BACKUP_AGENT_HMAC_SECRET=<openssl rand -hex 32>
+POCKETCARGO_MASTER_KEY=<output of: openssl rand -hex 32>
 POCKETCARGO_BACKUP_AGENT_ADMIN_URL=http://127.0.0.1:8090
 EOF
 sudo chmod 600 /etc/pocketcargo.env
@@ -328,7 +331,7 @@ The host was reprovisioned and got a new SSH host key. Clear the stored fingerpr
 
 **Backup-agent HMAC errors (401 Invalid signature)**
 
-- Ensure `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` is identical on both the control plane and all managed agents.
+- Ensure the backup-agent HMAC secret is identical on both the control plane (Settings → Configuration or legacy `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET`) and all managed agents.
 - Agents derive a per-worker key from the master secret via HKDF; both sides must run the same binary version.
 - Check clock drift: requests older than 30 seconds are rejected. Use NTP on both the control plane and managed hosts.
 
