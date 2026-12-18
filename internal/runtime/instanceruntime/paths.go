@@ -2,9 +2,10 @@ package instanceruntime
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 // ContainerName returns the deterministic Docker container name for a given
@@ -58,7 +59,7 @@ type Paths struct {
 }
 
 func RootDir() string {
-	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_INSTANCE_ROOT_DIR")); value != "" {
+	if value := strings.TrimSpace(settings.Get(settings.KeyRuntimeInstanceRootDir)); value != "" {
 		return value
 	}
 	return defaultRootDir

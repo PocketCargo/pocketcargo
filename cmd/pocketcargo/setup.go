@@ -43,24 +43,28 @@ func newInitCommand(app core.App) *cobra.Command {
 			configuredSuperuser := false
 			configuredUser := false
 
-			currentKey := strings.TrimSpace(envValues["POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"])
+			currentKey := firstNonEmpty(
+				envValues["POCKETCARGO_MASTER_KEY"],
+				envValues["POCKETCARGO_MASTER_KEY_FILE"],
+				envValues["POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"],
+			)
 			if currentKey == "" {
 				generated, genErr := generateSecretHex(32)
 				if genErr != nil {
 					return fmt.Errorf("generate encryption key: %w", genErr)
 				}
-				useGenerated, promptErr := promptBool(reader, out, "Generate task payload encryption key now?", true)
+				useGenerated, promptErr := promptBool(reader, out, "Generate master encryption key now?", true)
 				if promptErr != nil {
 					return promptErr
 				}
 				if useGenerated {
-					envValues["POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"] = generated
+					envValues["POCKETCARGO_MASTER_KEY"] = generated
 				} else {
-					customKey, askErr := promptRequiredString(reader, out, "POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY", "")
+					customKey, askErr := promptRequiredString(reader, out, "POCKETCARGO_MASTER_KEY (hex or base64 32-byte key)", "")
 					if askErr != nil {
 						return askErr
 					}
-					envValues["POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"] = customKey
+					envValues["POCKETCARGO_MASTER_KEY"] = customKey
 				}
 			}
 

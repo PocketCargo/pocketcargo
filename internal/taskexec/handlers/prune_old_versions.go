@@ -3,8 +3,6 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
@@ -15,6 +13,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostfs"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceexec"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 // PruneOldVersionsHandler removes archived instance_versions and superseded
@@ -85,12 +84,8 @@ func (h PruneOldVersionsHandler) Handle(ctx context.Context, task *domain.Task) 
 }
 
 func retentionCount() int {
-	raw := strings.TrimSpace(os.Getenv("POCKETCARGO_VERSION_RETENTION_COUNT"))
-	if raw == "" {
-		return 3
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 {
+	n := settings.Int(settings.KeyRuntimeVersionRetentionCount)
+	if n < 1 {
 		return 3
 	}
 	return n

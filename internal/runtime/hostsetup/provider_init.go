@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostruntime"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 // InitializeProvider never connects as root. First-boot cloud-init has already
@@ -152,7 +152,7 @@ func WaitProviderSSH(ctx context.Context, host *domain.Host) (string, error) {
 		return "", err
 	}
 	readyTimeout := 20 * time.Minute
-	if value, err := strconv.Atoi(os.Getenv("POCKETCARGO_PROVIDER_READY_TIMEOUT_SEC")); err == nil && value >= 1 && value <= 3600 {
+	if value := settings.Int(settings.KeyReleaseProviderReadyTimeoutSec); value >= 1 && value <= 3600 {
 		readyTimeout = time.Duration(value) * time.Second
 	}
 	ready, cancel := context.WithTimeout(ctx, readyTimeout)

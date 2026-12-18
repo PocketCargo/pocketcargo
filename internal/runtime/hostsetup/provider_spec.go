@@ -18,19 +18,20 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/releaseassets"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/dataio"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 const ProviderManifestEnv = "POCKETCARGO_PROVIDER_BOOTSTRAP_MANIFEST"
 
 func LoadProviderSpec(ctx context.Context) (*domain.ProviderBootstrapSpec, error) {
-	filename := strings.TrimSpace(os.Getenv(ProviderManifestEnv))
+	filename := strings.TrimSpace(settings.Get(settings.KeyReleaseProviderBootstrapSpec))
 	if filename == "" {
 		options := releaseassets.FromEnvironment(buildinfo.Version)
 		resolved, err := options.Resolve(ctx, true)
 		if err != nil {
 			return nil, err
 		}
-		owner := strings.TrimSpace(os.Getenv("POCKETCARGO_RUNTIME_OWNER"))
+		owner := strings.TrimSpace(settings.Get(settings.KeyRuntimeOwner))
 		if owner == "" {
 			owner = "pcops"
 		}

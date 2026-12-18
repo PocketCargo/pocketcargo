@@ -1,11 +1,7 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
-	"fmt"
-	"os"
-	"strings"
 
 	pbcore "github.com/pocketbase/pocketbase/core"
 	"github.com/pocketcargo/pocketcargo/appkit"
@@ -16,9 +12,9 @@ import (
 	hostsapi "github.com/pocketcargo/pocketcargo/internal/api/http/hosts"
 	imagesapi "github.com/pocketcargo/pocketcargo/internal/api/http/images"
 	instancesapi "github.com/pocketcargo/pocketcargo/internal/api/http/instances"
+	settingsapi "github.com/pocketcargo/pocketcargo/internal/api/http/settings"
 	vpsapi "github.com/pocketcargo/pocketcargo/internal/api/http/vps"
 	"github.com/pocketcargo/pocketcargo/internal/pbapp"
-	dnsruntime "github.com/pocketcargo/pocketcargo/internal/runtime/dns"
 	"github.com/pocketcargo/pocketcargo/internal/service"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 )
@@ -57,36 +53,17 @@ func (Module) Register(builder *appkit.Builder) error {
 	groupsapi.Register(builder, resolve)
 	backupsapi.Register(builder, resolve)
 	imagesapi.Register(builder, func() pbcore.App { return runtime.App })
+	settingsapi.Register(builder, func() pbcore.App { return runtime.App })
 	cliauthapi.Register(builder, func() pbcore.App {
 		return runtime.App
 	})
-	if err := backupagentapi.RequireHMACSecret(); err != nil {
-		return fmt.Errorf("httpapi: %w", err)
-	}
+	// HMAC configuration is validated per agent request: the secret may live
+	// in the encrypted settings table rather than the process environment.
 	backupagentapi.Register(builder, resolve, func() pbcore.App {
 		return runtime.App
 	})
-	dnsMode := strings.ToLower(strings.TrimSpace(os.Getenv("POCKETCARGO_DNS_MODE")))
-	if dnsMode == "" {
-		dnsMode = "none"
-	}
-	switch dnsMode {
-	case "none", "manual", "cloudflare":
-	default:
-		return errors.New("invalid POCKETCARGO_DNS_MODE: supported values are none, manual, cloudflare")
-	}
-
-	var dnsUpserter interface {
-		Enabled() bool
-		UpsertARecord(context.Context, string, string) error
-	}
-	if dnsMode == "cloudflare" {
-		dnsUpserter = dnsruntime.NewCloudflareFromEnv()
-	}
 
 	instancesapi.Register(builder, resolve, instancesapi.RegisterOptions{
-		DNSUpserter: dnsUpserter,
-		DNSMode:     dnsMode,
 		ResolveCoreApp: func() pbcore.App {
 			return runtime.App
 		},

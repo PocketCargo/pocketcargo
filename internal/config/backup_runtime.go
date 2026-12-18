@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/pocketcargo/pocketcargo/internal/buildinfo"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 const (
@@ -40,26 +40,26 @@ type BackupRuntimeConfig struct {
 func LoadBackupRuntime() BackupRuntimeConfig {
 	downloadURL := loadAgentDownloadURL()
 	return BackupRuntimeConfig{
-		AdminURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_AGENT_ADMIN_URL")), "/"),
+		AdminURL:         strings.TrimRight(strings.TrimSpace(settings.Get(settings.KeyBackupAdminURL)), "/"),
 		AgentBinaryPath:  resolveAgentBinaryPath(),
 		AgentDownloadURL: downloadURL,
 		AgentCachePath:   resolveAgentCachePath(downloadURL),
-		HMACSecret:       strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET")),
+		HMACSecret:       strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret)),
 		Storage: BackupStorageConfig{
-			Provider:       envOrDefault("POCKETCARGO_BACKUP_STORAGE_PROVIDER", "s3"),
-			Bucket:         strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_BUCKET")),
-			ObjectPrefix:   strings.Trim(strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_OBJECT_PREFIX")), "/"),
-			Endpoint:       strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_ENDPOINT")),
-			Region:         strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_REGION")),
-			AccessKey:      strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_ACCESS_KEY")),
-			SecretKey:      strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_STORAGE_SECRET_KEY")),
-			ForcePathStyle: envBool("POCKETCARGO_BACKUP_STORAGE_FORCE_PATH_STYLE"),
+			Provider:       nonEmpty(settings.Get(settings.KeyBackupStorageProvider), "s3"),
+			Bucket:         strings.TrimSpace(settings.Get(settings.KeyBackupStorageBucket)),
+			ObjectPrefix:   strings.Trim(strings.TrimSpace(settings.Get(settings.KeyBackupStorageObjectPrefix)), "/"),
+			Endpoint:       strings.TrimSpace(settings.Get(settings.KeyBackupStorageEndpoint)),
+			Region:         strings.TrimSpace(settings.Get(settings.KeyBackupStorageRegion)),
+			AccessKey:      strings.TrimSpace(settings.Get(settings.KeyBackupStorageAccessKey)),
+			SecretKey:      strings.TrimSpace(settings.Get(settings.KeyBackupStorageSecretKey)),
+			ForcePathStyle: settings.Bool(settings.KeyBackupStorageForcePath),
 		},
 	}
 }
 
 func loadAgentDownloadURL() string {
-	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_AGENT_DOWNLOAD_URL")); value != "" {
+	if value := strings.TrimSpace(settings.Get(settings.KeyRuntimeAgentDownloadURL)); value != "" {
 		return value
 	}
 	version := strings.TrimSpace(buildinfo.Version)
@@ -70,7 +70,7 @@ func loadAgentDownloadURL() string {
 }
 
 func resolveAgentBinaryPath() string {
-	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_AGENT_BINARY_PATH")); value != "" {
+	if value := strings.TrimSpace(settings.Get(settings.KeyRuntimeAgentBinaryPath)); value != "" {
 		return value
 	}
 	candidates := []string{
@@ -90,7 +90,7 @@ func resolveAgentBinaryPath() string {
 }
 
 func resolveAgentCachePath(downloadURL string) string {
-	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_AGENT_CACHE_PATH")); value != "" {
+	if value := strings.TrimSpace(settings.Get(settings.KeyRuntimeAgentCachePath)); value != "" {
 		return filepath.Clean(value)
 	}
 	if strings.TrimSpace(downloadURL) == "" {
@@ -105,20 +105,11 @@ func resolveAgentCachePath(downloadURL string) string {
 	return filepath.Join(cacheRoot, "pocketcargo", "agent-cache", name)
 }
 
-func envBool(key string) bool {
-	raw := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
-	if raw == "" {
-		return false
+func nonEmpty(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
 	}
-	switch raw {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	default:
-		value, err := strconv.Atoi(raw)
-		return err == nil && value != 0
-	}
+	return value
 }
 
 func ResolveEnvFilePath(path string) string {

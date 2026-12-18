@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -66,7 +66,7 @@ type SSHBootstrapConfig struct {
 }
 
 func ResolveOpsUser() (string, error) {
-	opsUser := strings.TrimSpace(envOrDefault(envVMInitOpsUser, defaultOpsUser))
+	opsUser := strings.TrimSpace(settings.Get(settings.KeyRuntimeVMInitOpsUser))
 	if !opsUserPattern.MatchString(opsUser) {
 		return "", fmt.Errorf("invalid ops user %q", opsUser)
 	}
@@ -74,11 +74,15 @@ func ResolveOpsUser() (string, error) {
 }
 
 func ResolveLitestreamVersion() string {
-	return strings.TrimSpace(envOrDefault(envLitestreamVersion, defaultLitestreamVersion))
+	value := strings.TrimSpace(settings.Get(settings.KeyRuntimeLitestreamVersion))
+	if value == "" {
+		return defaultLitestreamVersion
+	}
+	return value
 }
 
 func ResolveBootstrapScript() (string, error) {
-	overridePath := strings.TrimSpace(envOrDefault(envVMInitScriptPath, defaultBootstrapScriptPath))
+	overridePath := strings.TrimSpace(settings.Get(settings.KeyRuntimeVMInitScriptPath))
 	if overridePath != "" {
 		content, err := os.ReadFile(overridePath)
 		if err != nil {
@@ -100,11 +104,19 @@ func ResolveBootstrapScript() (string, error) {
 
 func ResolveSSHBootstrapConfig() SSHBootstrapConfig {
 	return SSHBootstrapConfig{
-		ConnectTimeout: time.Duration(envIntOrDefault(envSSHConnectTimeoutSec, defaultSSHConnectTimeoutSec)) * time.Second,
-		ReadyTimeout:   time.Duration(envIntOrDefault(envSSHBootstrapTimeoutSec, defaultSSHReadyTimeoutSec)) * time.Second,
-		ReadyInterval:  time.Duration(envIntOrDefault(envSSHBootstrapRetryInterval, defaultSSHReadyIntervalSec)) * time.Second,
-		CommandTimeout: time.Duration(envIntOrDefault(envSSHCommandTimeoutSec, defaultSSHCommandTimeoutSec)) * time.Second,
+		ConnectTimeout: time.Duration(positiveSetting(settings.KeySSHConnectTimeoutSec, defaultSSHConnectTimeoutSec)) * time.Second,
+		ReadyTimeout:   time.Duration(positiveSetting(settings.KeySSHBootstrapTimeoutSec, defaultSSHReadyTimeoutSec)) * time.Second,
+		ReadyInterval:  time.Duration(positiveSetting(settings.KeySSHBootstrapRetryInterval, defaultSSHReadyIntervalSec)) * time.Second,
+		CommandTimeout: time.Duration(positiveSetting(settings.KeySSHCommandTimeoutSec, defaultSSHCommandTimeoutSec)) * time.Second,
 	}
+}
+
+func positiveSetting(key string, fallback int) int {
+	value := settings.Int(key)
+	if value <= 0 {
+		return fallback
+	}
+	return value
 }
 
 func BuildBootstrapBashScript(opts BootstrapScriptOptions) (string, error) {
@@ -206,26 +218,6 @@ func AuthorizedPublicKeyFromPrivate(privatePEM string) (string, error) {
 		return "", fmt.Errorf("parse private key: %w", err)
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
-}
-
-func envOrDefault(key string, fallback string) string {
-	value := strings.TrimSpace(os.Getenv(key))
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func envIntOrDefault(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 func shellQuote(raw string) string {

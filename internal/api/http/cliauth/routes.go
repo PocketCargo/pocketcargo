@@ -10,8 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +17,7 @@ import (
 	pbcore "github.com/pocketbase/pocketbase/core"
 	"github.com/pocketcargo/pocketcargo/appkit"
 	"github.com/pocketcargo/pocketcargo/internal/api/http/common"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 const (
@@ -76,8 +75,8 @@ func handleStart(ctx context.Context, w http.ResponseWriter, r *http.Request, re
 		return
 	}
 
-	ttl := envInt("CLI_AUTH_TTL_SECONDS", 600, 60, 3600)
-	interval := envInt("CLI_AUTH_POLL_INTERVAL_SECONDS", 3, 1, 30)
+	ttl := settingInt(settings.KeyCLIAuthTTLSeconds, 600, 60, 3600)
+	interval := settingInt(settings.KeyCLIAuthPollIntervalSeconds, 3, 1, 30)
 	expiresAt := time.Now().UTC().Add(time.Duration(ttl) * time.Second)
 
 	col, err := app.FindCollectionByNameOrId(cliAuthSessionsCollection)
@@ -433,10 +432,10 @@ func buildVerificationURL(sessionID string, userCode string) string {
 }
 
 func verificationURLBase() string {
-	if explicit := strings.TrimSpace(os.Getenv("CLI_AUTH_VERIFY_URL_BASE")); explicit != "" {
+	if explicit := strings.TrimSpace(settings.Get(settings.KeyCLIVerifyURLBase)); explicit != "" {
 		return trimTrailingSlash(explicit)
 	}
-	if appURL := strings.TrimSpace(os.Getenv("APP_URL")); appURL != "" {
+	if appURL := strings.TrimSpace(settings.Get(settings.KeyCLIAppURL)); appURL != "" {
 		return trimTrailingSlash(appURL) + "/cli-login"
 	}
 	return defaultVerifyURLBase
@@ -486,13 +485,9 @@ func hashValue(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func envInt(name string, fallback int, min int, max int) int {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
-		return fallback
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
+func settingInt(key string, fallback int, min int, max int) int {
+	value := settings.Int(key)
+	if value == 0 {
 		value = fallback
 	}
 	if value < min {

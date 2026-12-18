@@ -25,6 +25,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostruntime"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/instanceruntime"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/sshkeys"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -410,12 +411,8 @@ func generationNo(generationID string) int {
 }
 
 func dailyFullRetentionCount() int {
-	raw := strings.TrimSpace(os.Getenv("POCKETCARGO_DAILY_FULL_RETENTION_COUNT"))
-	if raw == "" {
-		return defaultDailyRetain
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
+	value := settings.Int(settings.KeyBackupDailyRetentionCount)
+	if value <= 0 {
 		return defaultDailyRetain
 	}
 	return value

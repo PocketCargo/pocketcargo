@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"strings"
 
@@ -443,7 +442,7 @@ func renderEnvFile(rows []*pbcore.Record) (string, error) {
 	// docker container needs the plaintext via --env-file, so decrypt them
 	// here. Non-secret values pass through unchanged (codec.Decrypt is a
 	// no-op on values without the prefix).
-	codec := secretcodec.New(os.Getenv("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"))
+	codec := secretcodec.FromEnvironment()
 	var b strings.Builder
 	for _, row := range rows {
 		if row == nil {
@@ -455,7 +454,7 @@ func renderEnvFile(rows []*pbcore.Record) (string, error) {
 		}
 		value := row.GetString("env_value")
 		if row.GetBool("is_secret") {
-			decrypted, err := codec.Decrypt(value)
+			decrypted, err := codec.DecryptFor("version-env", "version_envs", value)
 			if err != nil {
 				return "", fmt.Errorf("decrypt env %s: %w", key, err)
 			}

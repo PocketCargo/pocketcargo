@@ -8,14 +8,18 @@ import (
 
 // hostSecretCodec wraps the shared secretcodec.Codec so the pbstore call
 // sites keep their original Encrypt/DecryptOptional names. The actual AES-GCM
-// implementation lives in internal/secretcodec and is also used by the env
-// upsert/list handlers to protect version_envs.env_value when is_secret=true.
-
-const hostSecretPrefix = secretcodec.Prefix
+// implementation lives in internal/secretcodec.
+//
+// Host secrets use purpose-specific keys and fixed field bindings; existing
+// enc:v1 rows remain readable through the legacy key fallback.
+const (
+	hostSecretPurpose   = "host"
+	hostSSHPasswordBind = "hosts.ssh_password"
+	hostSSHKeyBind      = "hosts.ssh_key"
+)
 
 // ErrHostSecretKeyNotConfigured is returned when the codec was built without
-// a key but a caller asks for crypto. Aliases the package error so existing
-// `errors.Is` checks keep working.
+// a key but a caller asks for crypto.
 var ErrHostSecretKeyNotConfigured = secretcodec.ErrKeyNotConfigured
 
 type hostSecretCodec struct {
@@ -23,6 +27,9 @@ type hostSecretCodec struct {
 }
 
 func newHostSecretCodec(rawKey string) *hostSecretCodec {
+	if rawKey == "" {
+		return &hostSecretCodec{inner: secretcodec.FromEnvironment()}
+	}
 	return &hostSecretCodec{inner: secretcodec.New(rawKey)}
 }
 
@@ -30,12 +37,26 @@ func (c *hostSecretCodec) EncryptOptional(plaintext string) (string, error) {
 	if c == nil || c.inner == nil {
 		return "", errors.New("hostSecretCodec is nil")
 	}
-	return c.inner.Encrypt(plaintext)
+	return c.inner.EncryptFor(hostSecretPurpose, hostSSHPasswordBind, plaintext)
 }
 
 func (c *hostSecretCodec) DecryptOptional(value string) (string, error) {
 	if c == nil || c.inner == nil {
 		return "", errors.New("hostSecretCodec is nil")
 	}
-	return c.inner.Decrypt(value)
+	return c.inner.DecryptFor(hostSecretPurpose, hostSSHPasswordBind, value)
+}
+
+func (c *hostSecretCodec) EncryptSSHKey(plaintext string) (string, error) {
+	if c == nil || c.inner == nil {
+		return "", errors.New("hostSecretCodec is nil")
+	}
+	return c.inner.EncryptFor(hostSecretPurpose, hostSSHKeyBind, plaintext)
+}
+
+func (c *hostSecretCodec) DecryptSSHKey(value string) (string, error) {
+	if c == nil || c.inner == nil {
+		return "", errors.New("hostSecretCodec is nil")
+	}
+	return c.inner.DecryptFor(hostSecretPurpose, hostSSHKeyBind, value)
 }

@@ -3,7 +3,6 @@ package vpsapi
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 
 	pbcore "github.com/pocketbase/pocketbase/core"
@@ -13,6 +12,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostexec"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostsetup"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 )
 
@@ -21,8 +21,8 @@ func createRootlessProviderHost(ctx context.Context, w http.ResponseWriter, serv
 		common.WriteJSON(w, 503, map[string]string{"error": "application is not ready"})
 		return
 	}
-	if strings.TrimSpace(os.Getenv("POCKETCARGO_DIGITALOCEAN_TOKEN")) == "" && strings.TrimSpace(os.Getenv("POCKETCARGO_PRO_DIGITALOCEAN_TOKEN")) == "" {
-		common.WriteJSON(w, 400, map[string]string{"error": "configure POCKETCARGO_DIGITALOCEAN_TOKEN before provisioning"})
+	if strings.TrimSpace(settings.ProviderToken("digitalocean")) == "" {
+		common.WriteJSON(w, 400, map[string]string{"error": "configure the DigitalOcean API token in Settings before provisioning"})
 		return
 	}
 	spec, err := hostsetup.LoadProviderSpec(ctx)

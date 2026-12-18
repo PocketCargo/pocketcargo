@@ -17,6 +17,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostfs"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/objectstorage"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 type BackupTaskHandler struct {
@@ -239,7 +240,11 @@ func dailyFullRetentionCount(task *domain.Task) int {
 			return count
 		}
 	}
-	return envPositiveInt("POCKETCARGO_DAILY_FULL_RETENTION_COUNT")
+	value := settings.Int(settings.KeyBackupDailyRetentionCount)
+	if value <= 0 {
+		return 7
+	}
+	return value
 }
 
 func intFromAny(raw any) int {
@@ -267,18 +272,6 @@ func intFromAny(raw any) int {
 	default:
 		return 0
 	}
-}
-
-func envPositiveInt(key string) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return 0
-	}
-	parsed, err := strconv.Atoi(raw)
-	if err != nil || parsed <= 0 {
-		return 0
-	}
-	return parsed
 }
 
 // A backup owns its result message, never the release pointers or runtime state.

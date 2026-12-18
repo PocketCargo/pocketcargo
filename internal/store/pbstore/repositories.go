@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -45,7 +44,7 @@ type backupRepository struct {
 func NewRepositories(app core.App) store.Repositories {
 	base := baseRepository{
 		app:        app,
-		hostSecret: newHostSecretCodec(os.Getenv("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY")),
+		hostSecret: newHostSecretCodec(""),
 	}
 
 	return store.Repositories{
@@ -107,6 +106,10 @@ func (r *hostRepository) Save(ctx context.Context, host *domain.Host) error {
 	if err != nil {
 		return fmt.Errorf("encrypt ssh_password: %w", err)
 	}
+	encryptedSSHKey, err := r.hostSecret.EncryptSSHKey(host.SSHKey)
+	if err != nil {
+		return fmt.Errorf("encrypt ssh_key: %w", err)
+	}
 
 	record, err := r.upsertRecord(ctx, "hosts", host.ID, map[string]any{
 		"user":                 host.UserID,
@@ -119,7 +122,7 @@ func (r *hostRepository) Save(ctx context.Context, host *domain.Host) error {
 		"ip":                   host.IP,
 		"ssh_user":             host.SSHUser,
 		"ssh_port":             host.SSHPort,
-		"ssh_key":              host.SSHKey,
+		"ssh_key":              encryptedSSHKey,
 		"ssh_password":         encryptedSSHPassword,
 		"host_key_fingerprint": host.SSHKeyFingerprint,
 		"configure_ssh":        host.ConfigureSSH,
@@ -584,7 +587,11 @@ func applyHostRecord(host *domain.Host, record *core.Record, hostSecret *hostSec
 	host.IP = record.GetString("ip")
 	host.SSHUser = record.GetString("ssh_user")
 	host.SSHPort = record.GetInt("ssh_port")
-	host.SSHKey = record.GetString("ssh_key")
+	decryptedSSHKey, err := hostSecret.DecryptSSHKey(record.GetString("ssh_key"))
+	if err != nil {
+		return fmt.Errorf("decrypt ssh_key for host %s: %w", record.Id, err)
+	}
+	host.SSHKey = decryptedSSHKey
 	host.SSHKeyFingerprint = record.GetString("host_key_fingerprint")
 	host.ConfigureSSH = record.GetBool("configure_ssh")
 	host.SetupMode = record.GetString("setup_mode")

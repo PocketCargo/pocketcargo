@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/pocketcargo/pocketcargo/secretcodec"
 )
 
 const (
@@ -49,8 +51,8 @@ func (c Config) Validate() error {
 	if c.DataDir == "" {
 		return errors.New("data dir is required")
 	}
-	if c.TaskPayloadEncryptionKey == "" {
-		return errors.New("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY is required")
+	if !secretcodec.MasterKeyConfigured() {
+		return errors.New("POCKETCARGO_MASTER_KEY, POCKETCARGO_MASTER_KEY_FILE, or the legacy POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY is required")
 	}
 	return nil
 }

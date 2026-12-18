@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 
 	"github.com/pocketcargo/pocketcargo/internal/api/http/common"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 const (
@@ -95,9 +95,9 @@ func verifyWorkerRequest(w http.ResponseWriter, r *http.Request) (string, []byte
 }
 
 func workerHMACSecret() (string, error) {
-	secret := strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET"))
+	secret := strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret))
 	if secret == "" {
-		return "", errors.New("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET is not configured")
+		return "", errors.New("backup agent HMAC secret is not configured")
 	}
 	return secret, nil
 }

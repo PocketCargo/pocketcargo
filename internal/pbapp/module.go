@@ -88,6 +88,7 @@ func requiresUserAuth(pattern string) bool {
 		hasPrefix(pattern, "/api/groups") ||
 		hasPrefix(pattern, "/api/instances") ||
 		hasPrefix(pattern, "/api/vps") ||
+		hasPrefix(pattern, "/api/settings") ||
 		hasPrefix(pattern, "/api/pocketcargo/cli-auth/approve")
 }
 

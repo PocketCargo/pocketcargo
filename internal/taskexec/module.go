@@ -10,6 +10,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/appkit"
 	"github.com/pocketcargo/pocketcargo/internal/pbapp"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 )
 
@@ -68,6 +69,16 @@ func (Module) Register(builder *appkit.Builder) error {
 			releaseLock()
 			return err
 		}
+		if err = settings.Refresh(runtime.App); err != nil {
+			releaseLock()
+			return err
+		}
+		if migratedHosts, migratedEnvs, migrateErr := pbstore.MigrateStoredSecrets(runtime.App); migrateErr != nil {
+			releaseLock()
+			return migrateErr
+		} else if migratedHosts > 0 || migratedEnvs > 0 {
+			builder.Logger().InfoContext(ctx, "upgraded stored secrets to v2 ciphertext", "hosts", migratedHosts, "envs", migratedEnvs)
+		}
 		if err = recoverInterruptedTasks(ctx, runtime.App); err != nil {
 			releaseLock()
 			return err
@@ -88,6 +99,9 @@ func (Module) Register(builder *appkit.Builder) error {
 	})
 
 	builder.OnStop("taskexec", func(ctx context.Context) error {
+		if runtime.App != nil {
+			settings.Unbind(runtime.App)
+		}
 		if executor == nil {
 			return nil
 		}

@@ -11,13 +11,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketcargo/pocketcargo/appkit"
 	"github.com/pocketcargo/pocketcargo/internal/pbapp"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/secretcodec"
 )
 
@@ -80,11 +80,11 @@ func dispatch(ctx context.Context, pb *pocketbase.PocketBase, builder *appkit.Bu
 		return err
 	}
 
-	codec := secretcodec.New(os.Getenv("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"))
+	codec := secretcodec.FromEnvironment()
 	rootPassword := ""
 	savedPassword := strings.TrimSpace(record.GetString("ssh_password"))
 	if savedPassword != "" {
-		rootPassword, err = codec.Decrypt(savedPassword)
+		rootPassword, err = codec.DecryptFor("host", "hosts.ssh_password", savedPassword)
 		if err != nil {
 			return fmt.Errorf("provider dispatch: decrypt saved root password: %w", err)
 		}
@@ -98,7 +98,7 @@ func dispatch(ctx context.Context, pb *pocketbase.PocketBase, builder *appkit.Bu
 		}
 	}
 	// Check encryption configuration before creating a paid resource.
-	encryptedPassword, err := codec.Encrypt(rootPassword)
+	encryptedPassword, err := codec.EncryptFor("host", "hosts.ssh_password", rootPassword)
 	if err != nil {
 		return fmt.Errorf("provider dispatch: encrypt root password: %w", err)
 	}
@@ -242,14 +242,9 @@ func destroy(ctx context.Context, pb *pocketbase.PocketBase, builder *appkit.Bui
 }
 
 func resolveToken(provider string) (string, error) {
-	envName := "POCKETCARGO_" + strings.ToUpper(provider) + "_TOKEN"
-	token := strings.TrimSpace(os.Getenv(envName))
+	token := strings.TrimSpace(settings.ProviderToken(provider))
 	if token == "" {
-		// Keep local development configurations usable during the merge.
-		token = strings.TrimSpace(os.Getenv("POCKETCARGO_PRO_" + strings.ToUpper(provider) + "_TOKEN"))
-	}
-	if token == "" {
-		return "", fmt.Errorf("provider dispatch: %s not configured", envName)
+		return "", fmt.Errorf("provider dispatch: %s token not configured", provider)
 	}
 	return token, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostexec"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostsetup"
+	"github.com/pocketcargo/pocketcargo/secretcodec"
 )
 
 func rootlessCloudInit(owner, publicKey string) (string, error) {
@@ -53,7 +54,11 @@ func dispatchRootless(ctx context.Context, pb *pocketbase.PocketBase, builder *a
 	if record.GetString("ssh_user") != spec.Owner || record.GetString("ssh_password") != "" {
 		return errors.New("rootless provider host must use only its saved ordinary-owner SSH key")
 	}
-	publicKey, err := hostexec.AuthorizedPublicKeyFromPrivate(record.GetString("ssh_key"))
+	sshKey, err := secretcodec.FromEnvironment().DecryptFor("host", "hosts.ssh_key", record.GetString("ssh_key"))
+	if err != nil {
+		return errors.New("invalid saved runtime-owner SSH key")
+	}
+	publicKey, err := hostexec.AuthorizedPublicKeyFromPrivate(sshKey)
 	if err != nil {
 		return errors.New("invalid saved runtime-owner SSH key")
 	}

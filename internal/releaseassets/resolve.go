@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pocketcargo/pocketcargo/internal/domain"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 type Options struct {
@@ -35,11 +36,16 @@ type Resolved struct {
 }
 
 func FromEnvironment(defaultVersion string) Options {
-	version := strings.TrimSpace(os.Getenv("POCKETCARGO_BOOTSTRAP_RELEASE"))
+	version := strings.TrimSpace(settings.Get(settings.KeyReleaseBootstrapRelease))
 	if version == "" {
 		version = defaultVersion
 	}
-	return Options{Version: version, ManifestSource: strings.TrimSpace(os.Getenv("POCKETCARGO_RELEASE_MANIFEST")), ManifestSHA256: strings.TrimSpace(os.Getenv("POCKETCARGO_RELEASE_MANIFEST_SHA256")), CacheDir: strings.TrimSpace(os.Getenv("POCKETCARGO_RELEASE_CACHE_DIR"))}
+	return Options{
+		Version:        version,
+		ManifestSource: strings.TrimSpace(settings.Get(settings.KeyReleaseManifest)),
+		ManifestSHA256: strings.TrimSpace(settings.Get(settings.KeyReleaseManifestSHA256)),
+		CacheDir:       strings.TrimSpace(settings.Get(settings.KeyReleaseCacheDir)),
+	}
 }
 
 func (o Options) client() *http.Client {

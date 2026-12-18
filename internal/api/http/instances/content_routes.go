@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"os"
-
 	"github.com/pocketbase/dbx"
 	pbcore "github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
@@ -29,7 +27,7 @@ import (
 // envSecretCodec encrypts/decrypts version_envs.env_value when is_secret=true.
 // Reuses the same master key as host SSH password encryption.
 func envSecretCodec() *secretcodec.Codec {
-	return secretcodec.New(os.Getenv("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"))
+	return secretcodec.FromEnvironment()
 }
 
 const (
@@ -556,7 +554,7 @@ func handleUpsertInstanceEnvs(
 		// empty strings, so an empty secret stays an empty column.
 		valueForStore := item.Value
 		if item.IsSecret {
-			enc, encErr := codec.Encrypt(item.Value)
+			enc, encErr := codec.EncryptFor("version-env", "version_envs", item.Value)
 			if encErr != nil {
 				common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "env encryption failed: " + encErr.Error()})
 				return

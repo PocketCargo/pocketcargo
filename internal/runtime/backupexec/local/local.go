@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 var (
@@ -72,12 +72,12 @@ func (e *Executor) runCommand(ctx context.Context, command string) (string, erro
 }
 
 func buildBackupCommand(instanceID string, containerID string) string {
-	backupRoot := strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_ROOT"))
+	backupRoot := strings.TrimSpace(settings.Get(settings.KeyBackupRoot))
 	if backupRoot == "" {
 		backupRoot = defaultBackupRoot
 	}
 
-	containerPaths := strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_CONTAINER_DATA_PATHS"))
+	containerPaths := strings.TrimSpace(settings.Get(settings.KeyBackupContainerDataPaths))
 	if containerPaths == "" {
 		containerPaths = defaultContainerPaths
 	}

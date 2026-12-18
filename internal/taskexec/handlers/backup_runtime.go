@@ -20,6 +20,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/agentexec"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/objectstorage"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 )
 
@@ -407,7 +408,7 @@ func storageProviderOrDefault(value string) string {
 }
 
 func createDryRunBackupArtifact(instanceID string) (dryRunResult, error) {
-	backupRoot := strings.TrimSpace(os.Getenv("POCKETCARGO_BACKUP_ROOT"))
+	backupRoot := strings.TrimSpace(settings.Get(settings.KeyBackupRoot))
 	if backupRoot == "" {
 		backupRoot = "./pb_backups"
 	}
