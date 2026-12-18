@@ -15,12 +15,12 @@ type BootstrapInput struct {
 }
 
 type BootstrapResult struct {
-	PublicIP             string
-	EffectiveUser        string
-	EffectivePort        int
-	GeneratedSSHKey      string
-	GeneratedPassword    string
-	SSHKeyFingerprint    string
+	PublicIP          string
+	EffectiveUser     string
+	EffectivePort     int
+	GeneratedSSHKey   string
+	GeneratedPassword string
+	SSHKeyFingerprint string
 }
 
 type Executor interface {

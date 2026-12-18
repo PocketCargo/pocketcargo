@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/runtime/dataio"
 	"github.com/pocketcargo/pocketcargo/internal/runtime/hostsetup"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 	"github.com/pocketcargo/pocketcargo/internal/store/pbstore"
 	"golang.org/x/crypto/ssh"
 )
@@ -80,7 +80,7 @@ func attachHost(req attachRequest, userID string, localEnabled, requireFingerpri
 	}
 	tools := strings.TrimSpace(req.ToolsImage)
 	if tools == "" {
-		tools = strings.TrimSpace(os.Getenv("POCKETCARGO_RUNTIME_TOOLS_IMAGE"))
+		tools = strings.TrimSpace(settings.Get(settings.KeyRuntimeToolsImage))
 	}
 	if tools != "" {
 		if err := dataio.ValidateToolsImage(tools); err != nil {
@@ -205,7 +205,7 @@ func handleRetryAttachment(ctx context.Context, w http.ResponseWriter, r *http.R
 		common.WriteJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
-	if (host.SetupMode != domain.HostSetupAttach && host.SetupMode != domain.HostSetupProviderRootless) || host.Status != domain.HostStatusError {
+	if (host.SetupMode != domain.HostSetupAttach && host.SetupMode != domain.HostSetupProviderRootless && host.SetupMode != domain.HostSetupBootstrapRootless) || host.Status != domain.HostStatusError {
 		common.WriteJSON(w, 409, map[string]string{"error": "only an unfinished rootless attachment can be retried"})
 		return
 	}
@@ -242,7 +242,7 @@ func handleRetryAttachment(ctx context.Context, w http.ResponseWriter, r *http.R
 		if loadErr != nil {
 			return loadErr
 		}
-		if (host.SetupMode != domain.HostSetupAttach && host.SetupMode != domain.HostSetupProviderRootless) || host.Status != domain.HostStatusError || group.Status == domain.GroupStatusDeleted || group.Status == domain.GroupStatusDeleting {
+		if (host.SetupMode != domain.HostSetupAttach && host.SetupMode != domain.HostSetupProviderRootless && host.SetupMode != domain.HostSetupBootstrapRootless) || host.Status != domain.HostStatusError || group.Status == domain.GroupStatusDeleted || group.Status == domain.GroupStatusDeleting {
 			return errors.New("attachment state changed; refresh before retrying")
 		}
 		host.Status = domain.HostStatusProvisioning

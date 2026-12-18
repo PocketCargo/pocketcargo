@@ -49,9 +49,16 @@ func (h ProvisionHostHandler) Handle(ctx context.Context, task *domain.Task) err
 		if host.Status == domain.HostStatusDeleting || host.Status == domain.HostStatusDeleted {
 			return nil
 		}
-		if host.SetupMode == domain.HostSetupAttach || host.SetupMode == domain.HostSetupProviderRootless {
+		if host.SetupMode == domain.HostSetupAttach || host.SetupMode == domain.HostSetupProviderRootless || host.SetupMode == domain.HostSetupBootstrapRootless {
 			mode = host.SetupMode
 		}
+	}
+	if mode == domain.HostSetupBootstrapRootless {
+		err := h.bootstrapRootless(ctx, task)
+		if err != nil && ctx.Err() == nil {
+			_ = h.markProvisionFailure(ctx, task, err.Error())
+		}
+		return err
 	}
 	if mode == domain.HostSetupAttach || mode == domain.HostSetupProviderRootless {
 		var err error

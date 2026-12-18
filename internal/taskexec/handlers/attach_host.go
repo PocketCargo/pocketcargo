@@ -27,12 +27,14 @@ func (h ProvisionHostHandler) attachRootless(ctx context.Context, task *domain.T
 	}
 	validAttach := host.SetupMode == domain.HostSetupAttach && host.Provider == ""
 	validProvider := host.SetupMode == domain.HostSetupProviderRootless && host.Provider == "digitalocean"
-	if !validAttach && !validProvider {
+	validBootstrap := host.SetupMode == domain.HostSetupBootstrapRootless && host.Provider == ""
+	if !validAttach && !validProvider && !validBootstrap {
 		return errors.New("only explicitly rootless hosts use this workflow")
 	}
 	if host.AccessMode == domain.AccessModeSSH && !strings.HasPrefix(host.SSHKeyFingerprint, "SHA256:") {
 		return errors.New("SSH host fingerprint must be verified before attachment")
 	}
+	preserveRecoveryPassword := validBootstrap
 	tools := stringFromPayload(task.Payload, "tools_image")
 	if validProvider {
 		if host.ProviderBootstrap == nil {
@@ -81,7 +83,9 @@ func (h ProvisionHostHandler) attachRootless(ctx context.Context, task *domain.T
 			return errors.New("host changed during attachment")
 		}
 		fresh.RuntimeProfile = report.Profile
-		fresh.SSHPassword = ""
+		if !preserveRecoveryPassword {
+			fresh.SSHPassword = ""
+		}
 		fresh.ConfigureSSH = false
 		if host.AccessMode == domain.AccessModeSSH {
 			fresh.SSHKeyFingerprint = report.Fingerprint
@@ -116,7 +120,9 @@ func (h ProvisionHostHandler) attachRootless(ctx context.Context, task *domain.T
 		}
 		fresh.Status = domain.HostStatusRunning
 		fresh.ErrorMessage = ""
-		fresh.SSHPassword = ""
+		if !preserveRecoveryPassword {
+			fresh.SSHPassword = ""
+		}
 		if err = services.Hosts.SaveHost(ctx, fresh); err != nil {
 			return err
 		}

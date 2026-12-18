@@ -44,7 +44,7 @@ if id "$owner" >/dev/null 2>&1; then
 fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 apt-get update
-apt-get install -y --no-install-recommends uidmap rootlesskit slirp4netns fuse-overlayfs dbus-user-session iptables ca-certificates apparmor
+apt-get install -y --no-install-recommends uidmap rootlesskit slirp4netns fuse-overlayfs dbus-user-session iptables ca-certificates apparmor curl
 if ! id "$owner" >/dev/null 2>&1; then useradd --create-home --user-group --shell /bin/bash "$owner"; fi
 home_dir=$(getent passwd "$owner" | cut -d: -f6)
 [[ $home_dir == /* && $home_dir != / && $home_dir != /root && ! -L $home_dir ]] || { echo 'Invalid runtime owner home.' >&2; exit 1; }

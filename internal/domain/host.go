@@ -24,6 +24,7 @@ const (
 const HostSetupLegacy = "legacy"
 const HostSetupAttach = "attach_rootless"
 const HostSetupProviderRootless = "provider_rootless"
+const HostSetupBootstrapRootless = "bootstrap_rootless"
 
 type Host struct {
 	SetupMode         string

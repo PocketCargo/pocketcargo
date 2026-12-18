@@ -14,6 +14,7 @@ import (
 	"github.com/pocketcargo/pocketcargo/internal/api/http/common"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"github.com/pocketcargo/pocketcargo/internal/service"
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -88,6 +89,7 @@ type vpsCredentialsResponse struct {
 	SSHUser           string `json:"ssh_user"`
 	SSHPort           int    `json:"ssh_port"`
 	SSHPrivateKey     string `json:"ssh_private_key"`
+	SSHPublicKey      string `json:"ssh_public_key"`
 	SSHPassword       string `json:"ssh_password"`
 	SSHPasswordExists bool   `json:"ssh_password_exists"`
 }
@@ -122,6 +124,13 @@ func Register(builder *appkit.Builder, resolve resolver, opts RegisterOptions) {
 			return
 		}
 		handleAttachVPS(r.Context(), w, r, resolve, opts)
+	})
+	builder.HandleRouteFunc("", "/api/vps/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		handleBootstrapVPS(r.Context(), w, r, resolve, opts)
 	})
 
 	builder.HandleRouteFunc("", vpsCollectionPath, func(w http.ResponseWriter, r *http.Request) {
@@ -678,6 +687,10 @@ func handleGetVPSCredentials(ctx context.Context, w http.ResponseWriter, r *http
 	w.Header().Set("Cache-Control", "no-store, max-age=0")
 	w.Header().Set("Pragma", "no-cache")
 
+	publicKey := ""
+	if signer, parseErr := ssh.ParsePrivateKey([]byte(host.SSHKey)); parseErr == nil {
+		publicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	}
 	common.WriteJSON(w, http.StatusOK, vpsCredentialsResponse{
 		OK:                true,
 		VPSID:             group.ID,
@@ -688,6 +701,7 @@ func handleGetVPSCredentials(ctx context.Context, w http.ResponseWriter, r *http
 		SSHUser:           host.SSHUser,
 		SSHPort:           host.SSHPort,
 		SSHPrivateKey:     host.SSHKey,
+		SSHPublicKey:      publicKey,
 		SSHPassword:       host.SSHPassword,
 		SSHPasswordExists: strings.TrimSpace(host.SSHPassword) != "",
 	})
@@ -758,7 +772,7 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 	if host.RuntimeProfile != nil {
 		kind = host.RuntimeProfile.Kind
 		owner = host.RuntimeProfile.OwnerUser
-	} else if setup == domain.HostSetupAttach || setup == domain.HostSetupProviderRootless {
+	} else if setup == domain.HostSetupAttach || setup == domain.HostSetupProviderRootless || setup == domain.HostSetupBootstrapRootless {
 		kind = "pending_rootless"
 	}
 	return vpsResponse{

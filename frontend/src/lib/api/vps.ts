@@ -49,6 +49,21 @@ export interface CreateVPSResponse {
   provisioner: string;
 }
 
+export interface VPSCredentials {
+  ok: boolean;
+  vps_id: string;
+  group_id: string;
+  host_id: string;
+  access_mode: AccessMode;
+  ip: string;
+  ssh_user: string;
+  ssh_port: number;
+  ssh_private_key: string;
+  ssh_public_key: string;
+  ssh_password: string;
+  ssh_password_exists: boolean;
+}
+
 export interface DeleteVPSResponse {
   ok: boolean;
   vps_id: string;
@@ -86,6 +101,18 @@ export async function getVPS(id: string): Promise<VPS> {
   const payload = await parseJsonSafe<VPS & { error?: string; message?: string }>(res);
   if (!res.ok) {
     throw new Error(payload.error || payload.message || 'Failed to load VPS');
+  }
+  return payload;
+}
+
+export async function getVPSCredentials(id: string): Promise<VPSCredentials> {
+  const token = requireToken();
+  const res = await authFetch(`${PB_URL}/api/vps/${encodeURIComponent(id)}/credentials`, {
+    headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-store' }
+  });
+  const payload = await parseJsonSafe<VPSCredentials & { error?: string; message?: string }>(res);
+  if (!res.ok) {
+    throw new Error(payload.error || payload.message || 'Failed to load VPS credentials');
   }
   return payload;
 }
@@ -154,6 +181,18 @@ export interface AttachHostInput {
   tools_image?: string;
 }
 
+export interface BootstrapHostInput {
+  name: string;
+  ip?: string;
+  ssh_user: string;
+  ssh_port: number;
+  ssh_key?: string;
+  password?: string;
+  ssh_host_key_fingerprint?: string;
+  rotate_credentials?: boolean;
+  local?: boolean;
+}
+
 async function attachRequest<T>(path: string, input: unknown): Promise<T> {
   const token = requireToken();
   const response = await authFetch(`${PB_URL}${path}`, {
@@ -171,6 +210,13 @@ export function probeAttachedHost(input: AttachHostInput): Promise<HostDoctorRep
 }
 export function attachVPS(input: AttachHostInput): Promise<CreateVPSResponse> {
   return attachRequest('/api/vps/attach', input);
+}
+export function bootstrapVPS(input: BootstrapHostInput): Promise<CreateVPSResponse> {
+  return attachRequest('/api/vps/bootstrap', {
+    ...input,
+    ip: input.local ? '' : (input.ip || '').trim(),
+    ssh_port: input.ssh_port || 22
+  });
 }
 export function retryHostAttachment(id: string, toolsImage = ''): Promise<{ task_id: string }> {
   return attachRequest(`/api/vps/${encodeURIComponent(id)}/retry-attach`, { tools_image: toolsImage.trim() });
