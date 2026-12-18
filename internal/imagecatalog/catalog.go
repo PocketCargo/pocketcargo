@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"unicode"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketcargo/pocketcargo/internal/defaults"
+	"github.com/pocketcargo/pocketcargo/internal/settings"
 )
 
 const Collection = "custom_images"
@@ -41,10 +42,10 @@ type Input struct {
 }
 
 func DefaultImage() string {
-	if value := strings.TrimSpace(os.Getenv("POCKETCARGO_INSTANCE_IMAGE")); value != "" {
+	if value := strings.TrimSpace(settings.Get(settings.KeyRuntimeInstanceImage)); value != "" {
 		return value
 	}
-	return "ghcr.io/muchobien/pocketbase:latest"
+	return defaults.DefaultPocketBaseImage
 }
 
 func Validate(input Input) (Input, error) {

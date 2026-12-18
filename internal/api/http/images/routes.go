@@ -3,6 +3,7 @@ package imagesapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketcargo/pocketcargo/appkit"
@@ -23,6 +24,10 @@ func Register(builder *appkit.Builder, resolve func() core.App) {
 			common.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "app is not ready"})
 			return
 		}
+		if id == "discover" {
+			handleDiscover(w, r)
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && id == "":
 			items, err := imagecatalog.List(app, userID)
@@ -30,7 +35,12 @@ func Register(builder *appkit.Builder, resolve func() core.App) {
 				writeError(w, err)
 				return
 			}
-			common.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "default_image": imagecatalog.DefaultImage()})
+			defaultRepository, _ := imagecatalog.RepositoryForImage(imagecatalog.DefaultImage())
+			common.WriteJSON(w, http.StatusOK, map[string]any{
+				"items":              items,
+				"default_image":      imagecatalog.DefaultImage(),
+				"default_repository": defaultRepository,
+			})
 		case r.Method == http.MethodPost && id == "", r.Method == http.MethodPut && id != "":
 			var input imagecatalog.Input
 			if err := common.DecodeJSON(r, &input); err != nil {
@@ -70,6 +80,32 @@ func Register(builder *appkit.Builder, resolve func() core.App) {
 		}
 		handle(w, r, id)
 	})
+}
+
+func handleDiscover(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	repository := strings.TrimSpace(r.URL.Query().Get("repository"))
+	if repository == "" {
+		repository = strings.TrimSpace(r.URL.Query().Get("image"))
+	}
+	if repository == "" {
+		if derived, err := imagecatalog.RepositoryForImage(imagecatalog.DefaultImage()); err == nil {
+			repository = derived
+		}
+	}
+	discovery, err := imagecatalog.Discover(r.Context(), repository)
+	if err != nil {
+		if errors.Is(err, imagecatalog.ErrInvalidRepository) {
+			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		common.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": "unable to fetch registry versions: " + err.Error()})
+		return
+	}
+	common.WriteJSON(w, http.StatusOK, discovery)
 }
 
 func writeError(w http.ResponseWriter, err error) {

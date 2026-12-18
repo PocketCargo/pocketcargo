@@ -10,6 +10,21 @@ export interface CustomImage {
 export interface ImageCatalog {
   items: CustomImage[];
   default_image: string;
+  default_repository?: string;
+}
+
+export interface DiscoveredImageVersion {
+  tag: string;
+  version: string;
+  image: string;
+  prerelease?: boolean;
+}
+
+export interface ImageDiscovery {
+  repository: string;
+  versions: DiscoveredImageVersion[];
+  tags: string[];
+  fetched_at: string;
 }
 
 async function imageRequest(path: string, method = 'GET', input?: Omit<CustomImage, 'id'>) {
@@ -39,4 +54,15 @@ export async function saveCustomImage(input: Omit<CustomImage, 'id'>, id = ''): 
 
 export async function deleteCustomImage(id: string): Promise<void> {
   await imageRequest(`/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export async function discoverImageVersions(repository: string): Promise<ImageDiscovery> {
+  const response = await authFetch(`${PB_URL}/api/settings/images/discover?repository=${encodeURIComponent(repository)}`, {
+    headers: { Authorization: `Bearer ${requireToken()}` }
+  });
+  const payload = await parseJsonSafe<ImageDiscovery & { error?: string; message?: string }>(response);
+  if (!response.ok) {
+    throw new Error(payload.error || payload.message || 'Unable to fetch registry versions');
+  }
+  return payload;
 }

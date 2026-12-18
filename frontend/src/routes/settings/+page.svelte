@@ -1,12 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { deleteCustomImage, fetchImageCatalog, isLoggedIn, saveCustomImage, type CustomImage } from '$lib/api';
+  import {
+    deleteCustomImage,
+    discoverImageVersions,
+    fetchImageCatalog,
+    isLoggedIn,
+    saveCustomImage,
+    type CustomImage,
+    type DiscoveredImageVersion,
+    type ImageDiscovery
+  } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import { Input } from '$lib/components/ui/input';
   import { Label } from '$lib/components/ui/label';
   import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
-  import { Box, Pencil, Plus, Trash2 } from 'lucide-svelte';
+  import { Box, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
 
   let images = $state<CustomImage[]>([]);
   let defaultImage = $state('');
@@ -19,7 +28,17 @@
   let deletingId = $state('');
   let error = $state('');
   let message = $state('');
+  let defaultRepository = $state('');
+  let discoverApp = $state('PocketBase');
+  let discoverRepository = $state('');
+  let discovery = $state<ImageDiscovery | null>(null);
+  let discovering = $state(false);
+  let discoverError = $state('');
+  let discoverMessage = $state('');
+  let addingVersion = $state('');
+  let addingAll = $state(false);
   const applications = $derived([...new Set(images.map((item) => item.name))].sort());
+  const missingVersions = $derived((discovery?.versions ?? []).filter((version) => versionStatus(version) === 'new'));
 
   onMount(() => {
     if (!isLoggedIn()) {
@@ -35,9 +54,114 @@
       const catalog = await fetchImageCatalog();
       images = catalog.items;
       defaultImage = catalog.default_image;
+      defaultRepository = catalog.default_repository || repositoryFromImage(catalog.default_image);
+      if (!discoverRepository.trim()) {
+        discoverRepository = defaultRepository;
+      }
       loaded = true;
+      if (discoverRepository.trim()) {
+        void refreshDiscovery();
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : 'Unable to load image settings';
+    }
+  }
+
+  function repositoryFromImage(image: string) {
+    let value = image.trim();
+    const at = value.indexOf('@');
+    if (at >= 0) value = value.slice(0, at);
+    const slash = value.lastIndexOf('/');
+    const colon = value.lastIndexOf(':');
+    if (colon > slash) value = value.slice(0, colon);
+    return value;
+  }
+
+  function versionStatus(version: DiscoveredImageVersion): 'default' | 'catalog' | 'new' {
+    if (defaultImage && version.image === defaultImage) return 'default';
+    const appName = discoverApp.trim().toLowerCase();
+    if (
+      images.some(
+        (item) =>
+          item.image === version.image ||
+          (item.name.trim().toLowerCase() === appName && (item.version === version.version || item.version === version.tag))
+      )
+    ) {
+      return 'catalog';
+    }
+    return 'new';
+  }
+
+  async function refreshDiscovery() {
+    const repository = discoverRepository.trim();
+    if (!repository) {
+      discoverError = 'Enter an image repository to discover versions';
+      return;
+    }
+    discovering = true;
+    discoverError = '';
+    discoverMessage = '';
+    try {
+      discovery = await discoverImageVersions(repository);
+    } catch (err) {
+      discovery = null;
+      discoverError = err instanceof Error ? err.message : 'Unable to fetch registry versions';
+    } finally {
+      discovering = false;
+    }
+  }
+
+  async function addDiscoveredVersion(version: DiscoveredImageVersion) {
+    const appName = discoverApp.trim();
+    if (!appName) {
+      discoverError = 'Application name is required';
+      return;
+    }
+    addingVersion = version.tag;
+    discoverError = '';
+    discoverMessage = '';
+    try {
+      const saved = await saveCustomImage({ name: appName, version: version.version, image: version.image });
+      images = [...images.filter((item) => item.id !== saved.id), saved];
+      discoverMessage = `Added ${appName} ${version.version} to the catalog. Existing instances keep their current image until explicitly changed.`;
+    } catch (err) {
+      discoverError = err instanceof Error ? err.message : 'Unable to add discovered version';
+    } finally {
+      addingVersion = '';
+    }
+  }
+
+  async function addAllMissingVersions() {
+    const appName = discoverApp.trim();
+    if (!appName) {
+      discoverError = 'Application name is required';
+      return;
+    }
+    const pending = missingVersions;
+    if (pending.length === 0) return;
+    addingAll = true;
+    discoverError = '';
+    discoverMessage = '';
+    let added = 0;
+    const failed: string[] = [];
+    try {
+      for (const version of pending) {
+        try {
+          const saved = await saveCustomImage({ name: appName, version: version.version, image: version.image });
+          images = [...images.filter((item) => item.id !== saved.id), saved];
+          added++;
+        } catch {
+          failed.push(version.version);
+        }
+      }
+      if (added > 0) {
+        discoverMessage = `Added ${added} version${added === 1 ? '' : 's'} to the catalog. Existing instances keep their current image until explicitly changed.`;
+      }
+      if (failed.length > 0) {
+        discoverError = `Unable to add: ${failed.join(', ')}`;
+      }
+    } finally {
+      addingAll = false;
     }
   }
 
@@ -113,6 +237,83 @@
   {#if !loaded && !error}
     <p class="text-muted-foreground text-sm" role="status">Loading image settings...</p>
   {:else if loaded}
+    <Card.Root data-testid="image-discovery-card">
+      <Card.Header>
+        <Card.Title>Discover versions</Card.Title>
+        <Card.Description>Fetch available version tags from a public container registry. Adding versions only affects new instance selections and explicit release drafts; existing instances stay locked to their saved image and release.</Card.Description>
+      </Card.Header>
+      <Card.Content class="space-y-4">
+        <div class="grid gap-4 md:grid-cols-2">
+          <div class="space-y-2">
+            <Label for="discover-application">Application name</Label>
+            <Input id="discover-application" bind:value={discoverApp} maxlength="100" placeholder="PocketBase" data-testid="image-discovery-app" disabled={discovering || addingAll} />
+            <p class="text-muted-foreground text-xs">New catalog entries will be grouped under this application name.</p>
+          </div>
+          <div class="space-y-2">
+            <Label for="discover-repository">Image repository</Label>
+            <Input id="discover-repository" bind:value={discoverRepository} maxlength="512" placeholder="ghcr.io/org/app" data-testid="image-discovery-repository" disabled={discovering || addingAll} />
+            <p class="text-muted-foreground text-xs">Registry host and repository, without a tag. Public repositories only.</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" onclick={refreshDiscovery} disabled={discovering || addingAll || !discoverRepository.trim()} data-testid="image-discovery-refresh">
+            <RefreshCw class={discovering ? 'size-4 animate-spin' : 'size-4'} />{discovering ? 'Refreshing...' : 'Refresh versions'}
+          </Button>
+          {#if discovery}
+            <span class="text-muted-foreground text-xs" data-testid="image-discovery-summary">
+              {discovery.repository} · {discovery.versions.length} version{discovery.versions.length === 1 ? '' : 's'}
+            </span>
+          {/if}
+        </div>
+        {#if discoverError}
+          <Alert variant="destructive" data-testid="image-discovery-error">
+            <AlertTitle>Unable to discover versions</AlertTitle>
+            <AlertDescription>{discoverError}</AlertDescription>
+          </Alert>
+        {/if}
+        {#if discoverMessage}
+          <div role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" data-testid="image-discovery-success">{discoverMessage}</div>
+        {/if}
+        {#if discovery}
+          {#if discovery.versions.length === 0}
+            <p class="text-muted-foreground text-sm" data-testid="image-discovery-empty">No semantic version tags were found for this repository. Add a version manually below.</p>
+          {:else}
+            <div class="space-y-2" data-testid="image-discovery-results">
+              {#each discovery.versions as version (version.tag)}
+                {@const status = versionStatus(version)}
+                <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3" data-testid="image-discovery-row">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <p class="text-sm font-medium">{version.version}</p>
+                      {#if version.prerelease}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">pre-release</span>{/if}
+                      {#if status === 'catalog'}
+                        <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800">In catalog</span>
+                      {:else if status === 'default'}
+                        <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-medium text-sky-800">Current default</span>
+                      {/if}
+                    </div>
+                    <p class="text-muted-foreground mt-1 break-all font-mono text-xs">{version.image}</p>
+                  </div>
+                  {#if status === 'new'}
+                    <Button type="button" size="sm" variant="outline" disabled={addingVersion !== '' || addingAll} onclick={() => addDiscoveredVersion(version)} data-testid={`image-discovery-add-${version.tag}`}>
+                      {addingVersion === version.tag ? 'Adding...' : 'Add'}
+                    </Button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+            {#if missingVersions.length > 0}
+              <div class="flex items-center justify-end">
+                <Button type="button" size="sm" disabled={addingVersion !== '' || addingAll} onclick={addAllMissingVersions} data-testid="image-discovery-add-all">
+                  <Plus class="size-4" />{addingAll ? 'Adding...' : `Add ${missingVersions.length} missing version${missingVersions.length === 1 ? '' : 's'}`}
+                </Button>
+              </div>
+            {/if}
+          {/if}
+        {/if}
+      </Card.Content>
+    </Card.Root>
+
     <Card.Root>
       <Card.Header>
         <Card.Title>Custom images</Card.Title>
