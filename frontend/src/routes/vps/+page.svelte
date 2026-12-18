@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { deleteVPS, fetchVPS, isAuthInitialized, isLoggedIn, type VPS } from '$lib/api';
   import { capabilities } from '$lib/stores/capabilities';
   import { Button } from '$lib/components/ui/button';
@@ -13,6 +13,7 @@
   let loading = $state(true);
   let error = $state('');
   let deletingId = $state('');
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function statusBadgeClass(status: string) {
     switch (status) {
@@ -49,6 +50,23 @@
     }
   }
 
+  function isTransientStatus(status: string) {
+    return status === 'creating' || status === 'provisioning' || status === 'deleting';
+  }
+
+  function hasTransientStatus() {
+    return vpsList.some((item) => isTransientStatus(item.group_status) || isTransientStatus(item.host_status));
+  }
+
+  async function refreshIfTransitional() {
+    if (!hasTransientStatus()) return;
+    try {
+      vpsList = await fetchVPS();
+    } catch {
+      // Keep the last snapshot and retry on the next tick.
+    }
+  }
+
   async function handleDelete(item: VPS) {
     if (!confirm(`Delete VPS "${item.name}"? This will queue instance teardown first.`)) {
       return;
@@ -74,6 +92,11 @@
       return;
     }
     await loadData();
+    pollTimer = setInterval(refreshIfTransitional, 3000);
+  });
+
+  onDestroy(() => {
+    if (pollTimer) clearInterval(pollTimer);
   });
 </script>
 
