@@ -17,6 +17,7 @@ export interface VPS {
   provider_host_id: string;
   region: string;
   provider_size: string;
+  error_message: string;
   ip: string;
   instance_count: number;
   created_at: string;

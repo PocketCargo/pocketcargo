@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/stores';
   import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, getVPSCredentials, isAuthInitialized, isLoggedIn, type Instance, type VPSCredentials, type VPS } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
@@ -19,6 +19,7 @@
   let credentials = $state<VPSCredentials | null>(null);
   let credentialsLoading = $state(false);
   let credentialsError = $state('');
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function statusBadgeClass(status: string) {
     switch (status) {
@@ -49,23 +50,40 @@
     return item.group_status === 'running' && item.host_status === 'running';
   }
 
-  async function loadData() {
+  function isTransient(item: VPS | null): boolean {
+    if (!item) return false;
+    const states = [item.group_status, item.host_status];
+    return states.some((state) => state === 'creating' || state === 'provisioning' || state === 'deleting');
+  }
+
+  async function loadData(silent = false) {
     if (!vpsId) {
       error = 'Missing VPS id';
       loading = false;
       return;
     }
-    loading = true;
-    error = '';
+    if (!silent) {
+      loading = true;
+      error = '';
+    }
     try {
       const loadedVps = await getVPS(vpsId);
       vps = loadedVps;
       instances = await fetchInstances({ groupId: loadedVps.group_id, limit: 200 });
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Failed to load VPS detail';
+      if (!silent) {
+        error = err instanceof Error ? err.message : 'Failed to load VPS detail';
+      }
     } finally {
-      loading = false;
+      if (!silent) {
+        loading = false;
+      }
     }
+  }
+
+  async function refreshIfTransient() {
+    if (!isTransient(vps)) return;
+    await loadData(true);
   }
 
   async function handleRetry() {
@@ -123,6 +141,11 @@
       return;
     }
     await loadData();
+    pollTimer = setInterval(refreshIfTransient, 3000);
+  });
+
+  onDestroy(() => {
+    if (pollTimer) clearInterval(pollTimer);
   });
 </script>
 
@@ -177,6 +200,13 @@
         </Button>
       </div>
     </section>
+
+    {#if vps.error_message}
+      <Alert variant="destructive" data-testid="vps-detail-runtime-error">
+        <AlertTitle>VPS setup failed</AlertTitle>
+        <AlertDescription class="break-words whitespace-pre-wrap">{vps.error_message}</AlertDescription>
+      </Alert>
+    {/if}
 
     <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       <Card.Root>

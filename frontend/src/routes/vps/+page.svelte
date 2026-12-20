@@ -238,9 +238,14 @@
                   </div>
                 </Table.Cell>
                 <Table.Cell>
-                  <Badge variant="outline" class={statusBadgeClass(summarizeStatus(item))}>
-                    {summarizeStatus(item)}
-                  </Badge>
+                  <div class="flex flex-col gap-1">
+                    <Badge variant="outline" class={`w-fit ${statusBadgeClass(summarizeStatus(item))}`}>
+                      {summarizeStatus(item)}
+                    </Badge>
+                    {#if item.error_message}
+                      <span class="text-xs break-words text-red-600" data-testid={`vps-error-${item.vps_id}`}>{item.error_message}</span>
+                    {/if}
+                  </div>
                 </Table.Cell>
                 <Table.Cell>{item.access_mode}</Table.Cell>
                 <Table.Cell>{item.ip || '-'}</Table.Cell>
