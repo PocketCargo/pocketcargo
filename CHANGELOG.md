@@ -5,7 +5,7 @@ All notable changes to PocketCargo are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-20
 
 ### Added
 
@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration settings are grouped into per-section pages, and DigitalOcean
   regions, sizes, and defaults are editable from **Settings → Configuration →
   Providers** instead of requiring a frontend rebuild.
+- Traefik ingress on rootless hosts with automatic instance default domains,
+  custom domains, Cloudflare DNS-01, HTTP-01, and uploaded Origin Certificates,
+  including managed DNS record cleanup and ingress TLS controls in the instance UI.
+- Soft-deleted instances and VPS records are hidden from default lists, have
+  their names released for reuse, and can be inspected with `include_deleted=1`
+  or purged permanently from the UI.
 
 ### Changed
 
@@ -41,6 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are encrypted at rest as well.
 - Legacy environment configuration is imported into the database on startup
   when a setting has no stored row; stored values take precedence.
+
+### Fixed
+
+- VPS setup failures are returned by the API and displayed on VPS list/detail
+  pages, with automatic refresh while provisioning or deleting.
+- Purging retained instances after completed VPS teardown removes metadata and
+  backup records without contacting the deleted host.
+- Host preparation configures `net.ipv4.ip_unprivileged_port_start=80` so
+  rootless Traefik can bind ports 80/443.
 
 ## [0.1.0] - 2026-12-02
 
