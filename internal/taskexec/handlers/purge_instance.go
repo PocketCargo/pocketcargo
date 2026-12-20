@@ -61,7 +61,17 @@ func (h PurgeInstanceHandler) Handle(ctx context.Context, task *domain.Task) err
 	if host == nil {
 		return errors.New("purge requires its saved host")
 	}
-	if !isDestroyedProviderHost(host) {
+	vpsTeardownComplete := host.Status == domain.HostStatusDeleted
+	if vpsTeardownComplete && h.services.Groups != nil && instance.GroupID != "" {
+		group, err := h.services.Groups.GetGroup(ctx, instance.GroupID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		vpsTeardownComplete = group != nil && group.Status == domain.GroupStatusDeleted
+	} else {
+		vpsTeardownComplete = false
+	}
+	if !vpsTeardownComplete {
 		if err := instanceexec.RemoveContainers(ctx, host, instance.ID, "", 0, true); err != nil {
 			return err
 		}
@@ -127,10 +137,4 @@ func (h PurgeInstanceHandler) Handle(ctx context.Context, task *domain.Task) err
 		}
 		return err
 	})
-}
-
-// Only a completed provider teardown confirms that the machine and its disk
-// are gone. An unreachable attached host must still fail cleanup visibly.
-func isDestroyedProviderHost(host *domain.Host) bool {
-	return host != nil && host.Provider == "digitalocean" && host.Status == domain.HostStatusDeleted && host.ProviderHostID == ""
 }

@@ -152,6 +152,7 @@ func (h DestroyGroupHandler) Handle(ctx context.Context, task *domain.Task) erro
 		if err != nil {
 			return err
 		}
+		freshGroup.Name = domain.DeletedResourceName(freshGroup.Name, freshGroup.ID, "vps")
 		freshGroup.Status = domain.GroupStatusDeleted
 		freshGroup.ErrorMessage = ""
 		if err = scoped.Groups.SaveGroup(ctx, freshGroup); err != nil {
@@ -164,6 +165,7 @@ func (h DestroyGroupHandler) Handle(ctx context.Context, task *domain.Task) erro
 		if err != nil {
 			return err
 		}
+		host.Name = domain.DeletedResourceName(host.Name, host.ID, "host")
 		host.Status = domain.HostStatusDeleted
 		host.ErrorMessage = ""
 		return scoped.Hosts.SaveHost(ctx, host)

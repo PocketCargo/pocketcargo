@@ -210,6 +210,14 @@ func (r *instanceRepository) GetByID(ctx context.Context, id string) (*domain.In
 }
 
 func (r *instanceRepository) ListByGroup(ctx context.Context, groupID string, limit int) ([]*domain.Instance, error) {
+	return r.listByGroup(ctx, groupID, limit, true)
+}
+
+func (r *instanceRepository) ListActiveByGroup(ctx context.Context, groupID string, limit int) ([]*domain.Instance, error) {
+	return r.listByGroup(ctx, groupID, limit, false)
+}
+
+func (r *instanceRepository) listByGroup(ctx context.Context, groupID string, limit int, includeDeleted bool) ([]*domain.Instance, error) {
 	if groupID == "" {
 		return []*domain.Instance{}, nil
 	}
@@ -222,6 +230,9 @@ func (r *instanceRepository) ListByGroup(ctx context.Context, groupID string, li
 		AndWhere(dbx.HashExp{"instances.group": groupID}).
 		OrderBy("instances.created ASC").
 		Limit(int64(limit))
+	if !includeDeleted {
+		query = query.AndWhere(dbx.NewExp("instances.retention_state != 'deleted' AND instances.status != 'deleted'"))
+	}
 	if ctx != nil {
 		query.WithContext(ctx)
 	}

@@ -154,7 +154,7 @@ func cleanupBackupArtifact(ctx context.Context, host *domain.Host, storagePath s
 		return objectstorage.DeleteByS3Path(ctx, config.LoadBackupRuntime().Storage, path)
 	}
 	if host != nil && host.AccessMode == domain.AccessModeSSH && !isBackupDryRunEnabled() {
-		if isDestroyedProviderHost(host) {
+		if host.Status == domain.HostStatusDeleted {
 			return nil
 		}
 		if !strings.HasPrefix(path, "/var/lib/pocketcargo/backups/") {

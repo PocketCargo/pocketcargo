@@ -84,6 +84,7 @@ func (h DestroyInstanceHandler) Handle(ctx context.Context, task *domain.Task) e
 			return err
 		}
 
+		instance.Name = domain.DeletedInstanceName(instance.Name, instance.ID)
 		instance.Status = domain.InstanceStatusDeleted
 		instance.RetentionState = domain.RetentionStateDeleted
 		now := nowUTC()

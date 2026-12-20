@@ -262,11 +262,12 @@ function normalizeInstance(raw: unknown): Instance {
   };
 }
 
-export async function fetchInstances(options: { groupId?: string; limit?: number } = {}): Promise<Instance[]> {
+export async function fetchInstances(options: { groupId?: string; limit?: number; includeDeleted?: boolean } = {}): Promise<Instance[]> {
   const token = requireToken();
   const q = new URLSearchParams();
   if (options.groupId) q.set('group_id', options.groupId);
   if (options.limit && options.limit > 0) q.set('limit', String(options.limit));
+  if (options.includeDeleted) q.set('include_deleted', '1');
   const query = q.toString();
   const url = `${PB_URL}/api/instances${query ? `?${query}` : ''}`;
   const res = await authFetch(url, { headers: authHeader(token) });

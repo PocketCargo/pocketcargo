@@ -23,6 +23,7 @@
     listInstanceEnvs,
     listInstanceStorageSnapshots,
     publishInstanceVersion,
+    purgeInstance,
     restartInstance,
     restoreInstance,
     setInstanceBackupMode,
@@ -261,6 +262,24 @@
     await withAction(async () => {
       await deleteInstance(instance.id);
       window.location.href = '/instances';
+    });
+  }
+
+  async function handlePurge() {
+    if (!instance) return;
+    if (!confirm(`Permanently delete instance "${instance.name}" and all of its backups? This cannot be undone.`)) return;
+    await withAction(async () => {
+      await purgeInstance(instance.id, true);
+      message = 'Permanent delete queued';
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const current = await getInstance(instance!.id);
+        if (!current) {
+          window.location.href = '/instances';
+          return;
+        }
+      }
+      await refreshAll();
     });
   }
 
@@ -577,23 +596,41 @@
         <Card.Title>Lifecycle actions</Card.Title>
         <Card.Description>Start, restart, stop, and delete this instance.</Card.Description>
       </Card.Header>
-      <Card.Content class="flex flex-wrap gap-2">
-        <Button onclick={handleStart} disabled={actionLoading || instance.status !== 'stopped' || !instance.container_id || (!instance.release_prepared && !!instance.current_version_id)} data-testid="instance-action-start">
-          <Play class="size-4" />
-          Start
-        </Button>
-        <Button variant="outline" onclick={handleRestart} disabled={actionLoading || instance.status !== 'running' || (!instance.release_prepared && !!instance.current_version_id)} data-testid="instance-action-restart">
-          <RefreshCw class="size-4" />
-          Restart
-        </Button>
-        <Button variant="outline" onclick={handleStop} disabled={actionLoading || instance.status !== 'running'} data-testid="instance-action-stop">
-          <Square class="size-4" />
-          Stop
-        </Button>
-        <Button variant="destructive" onclick={handleDelete} disabled={actionLoading} data-testid="instance-action-delete">
-          <Trash2 class="size-4" />
-          Delete
-        </Button>
+      <Card.Content class="space-y-3">
+        {#if instance.retention_state === 'deleted' || instance.status === 'deleted'}
+          <Alert data-testid="instance-deleted-banner">
+            <AlertTitle>Instance deleted</AlertTitle>
+            <AlertDescription>
+              This instance is soft-deleted and its retained backups remain until permanent deletion.
+              {#if instance.backup_purge_after}
+                Scheduled purge after {formatDateTime(instance.backup_purge_after)}.
+              {/if}
+            </AlertDescription>
+          </Alert>
+          <Button variant="destructive" onclick={handlePurge} disabled={actionLoading} data-testid="instance-action-purge">
+            <Trash2 class="size-4" />
+            Purge Permanently
+          </Button>
+        {:else}
+          <div class="flex flex-wrap gap-2">
+            <Button onclick={handleStart} disabled={actionLoading || instance.status !== 'stopped' || !instance.container_id || (!instance.release_prepared && !!instance.current_version_id)} data-testid="instance-action-start">
+              <Play class="size-4" />
+              Start
+            </Button>
+            <Button variant="outline" onclick={handleRestart} disabled={actionLoading || instance.status !== 'running' || (!instance.release_prepared && !!instance.current_version_id)} data-testid="instance-action-restart">
+              <RefreshCw class="size-4" />
+              Restart
+            </Button>
+            <Button variant="outline" onclick={handleStop} disabled={actionLoading || instance.status !== 'running'} data-testid="instance-action-stop">
+              <Square class="size-4" />
+              Stop
+            </Button>
+            <Button variant="destructive" onclick={handleDelete} disabled={actionLoading} data-testid="instance-action-delete">
+              <Trash2 class="size-4" />
+              Delete
+            </Button>
+          </div>
+        {/if}
       </Card.Content>
     </Card.Root>
 

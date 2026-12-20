@@ -301,6 +301,11 @@ func handleListInstances(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if groupID == "" {
 		groupID = strings.TrimSpace(r.URL.Query().Get("vps_id"))
 	}
+	includeDeleted := parseBoolQuery(r.URL.Query().Get("include_deleted"))
+	listInstances := services.Instances.ListActiveInstancesByGroup
+	if includeDeleted {
+		listInstances = services.Instances.ListInstancesByGroup
+	}
 
 	items := make([]*domain.Instance, 0)
 	if groupID != "" {
@@ -318,7 +323,7 @@ func handleListInstances(ctx context.Context, w http.ResponseWriter, r *http.Req
 			return
 		}
 
-		instances, err := services.Instances.ListInstancesByGroup(ctx, group.ID, limit)
+		instances, err := listInstances(ctx, group.ID, limit)
 		if err != nil {
 			common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -335,7 +340,7 @@ func handleListInstances(ctx context.Context, w http.ResponseWriter, r *http.Req
 			if group == nil || group.ID == "" {
 				continue
 			}
-			instances, err := services.Instances.ListInstancesByGroup(ctx, group.ID, limit)
+			instances, err := listInstances(ctx, group.ID, limit)
 			if err != nil {
 				common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return

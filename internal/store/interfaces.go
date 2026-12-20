@@ -24,6 +24,7 @@ type GroupRepository interface {
 type InstanceRepository interface {
 	GetByID(context.Context, string) (*domain.Instance, error)
 	ListByGroup(context.Context, string, int) ([]*domain.Instance, error)
+	ListActiveByGroup(context.Context, string, int) ([]*domain.Instance, error)
 	Delete(context.Context, string) error
 	Save(context.Context, *domain.Instance) error
 }

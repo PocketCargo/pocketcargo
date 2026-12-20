@@ -63,6 +63,7 @@ type vpsResponse struct {
 	ProviderHostID string `json:"provider_host_id"`
 	Region         string `json:"region"`
 	ProviderSize   string `json:"provider_size"`
+	ErrorMessage   string `json:"error_message"`
 	InstanceCount  int    `json:"instance_count"`
 	CreatedAt      string `json:"created_at"`
 	UpdatedAt      string `json:"updated_at"`
@@ -206,6 +207,7 @@ func handleListVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	includeDeleted := parseBoolQuery(r.URL.Query().Get("include_deleted"))
 	limit := 100
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 		parsed, parseErr := strconv.Atoi(raw)
@@ -246,6 +248,9 @@ func handleListVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, 
 
 		host, ok := hostByID[group.HostID]
 		if !ok || host == nil {
+			continue
+		}
+		if !includeDeleted && (group.Status == domain.GroupStatusDeleted || host.Status == domain.HostStatusDeleted) {
 			continue
 		}
 
@@ -775,6 +780,10 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 	} else if setup == domain.HostSetupAttach || setup == domain.HostSetupProviderRootless || setup == domain.HostSetupBootstrapRootless {
 		kind = "pending_rootless"
 	}
+	errorMessage := strings.TrimSpace(host.ErrorMessage)
+	if errorMessage == "" {
+		errorMessage = strings.TrimSpace(group.ErrorMessage)
+	}
 	return vpsResponse{
 		SetupMode: setup, RuntimeKind: kind, RuntimeOwner: owner,
 		VPSID:          group.ID,
@@ -789,6 +798,7 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 		ProviderHostID: host.ProviderHostID,
 		Region:         host.Region,
 		ProviderSize:   host.ProviderSize,
+		ErrorMessage:   errorMessage,
 		InstanceCount:  instanceCount,
 		CreatedAt:      createdAt.UTC().Format(time.RFC3339),
 		UpdatedAt:      updatedAt.UTC().Format(time.RFC3339),
@@ -835,4 +845,13 @@ func parseVPSPath(path string) (id string, subresource string, ok bool) {
 
 func uniqueTaskKey(prefix string, id string) string {
 	return fmt.Sprintf("%s:%s:%d", prefix, id, time.Now().UnixNano())
+}
+
+func parseBoolQuery(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }

@@ -32,6 +32,13 @@ func (s *Service) ListInstancesByGroup(ctx context.Context, groupID string, limi
 	return s.repos.Instances.ListByGroup(ctx, groupID, limit)
 }
 
+func (s *Service) ListActiveInstancesByGroup(ctx context.Context, groupID string, limit int) ([]*domain.Instance, error) {
+	if s.repos.Instances == nil {
+		return nil, ErrInstanceStoreUnavailable
+	}
+	return s.repos.Instances.ListActiveByGroup(ctx, groupID, limit)
+}
+
 func (s *Service) SaveInstance(ctx context.Context, instance *domain.Instance) error {
 	if s.repos.Instances == nil {
 		return ErrInstanceStoreUnavailable

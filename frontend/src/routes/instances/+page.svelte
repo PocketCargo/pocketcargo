@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchInstances, fetchVPS, isAuthInitialized, isLoggedIn, type Instance, type VPS } from '$lib/api';
+  import { fetchInstances, fetchVPS, isAuthInitialized, isLoggedIn, purgeInstance, type Instance, type VPS } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import * as Card from '$lib/components/ui/card';
   import * as Table from '$lib/components/ui/table';
   import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
-  import { Database, Plus, RefreshCw, Server } from 'lucide-svelte';
+  import { Database, Plus, RefreshCw, Server, Trash2 } from 'lucide-svelte';
 
   let instances = $state<Instance[]>([]);
   let vpsMap = $state<Record<string, VPS>>({});
   let loading = $state(true);
   let error = $state('');
+  let showDeleted = $state(false);
+  let purgingId = $state('');
 
   function statusBadgeClass(status: string) {
     switch (status) {
@@ -39,7 +41,7 @@
     error = '';
     try {
       const [loadedInstances, loadedVps] = await Promise.all([
-        fetchInstances({ limit: 300 }),
+        fetchInstances({ limit: 300, includeDeleted: showDeleted }),
         fetchVPS(200)
       ]);
       instances = loadedInstances;
@@ -53,6 +55,28 @@
       error = err instanceof Error ? err.message : 'Failed to load instances';
     } finally {
       loading = false;
+    }
+  }
+
+  async function handlePurge(item: Instance) {
+    if (!confirm(`Permanently delete instance "${item.name}" and all of its backups? This cannot be undone.`)) return;
+    purgingId = item.id;
+    error = '';
+    try {
+      await purgeInstance(item.id, true);
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const refreshed = await fetchInstances({ limit: 300, includeDeleted: showDeleted });
+        if (!refreshed.some((entry) => entry.id === item.id)) {
+          instances = refreshed;
+          return;
+        }
+      }
+      await loadData();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to purge instance';
+    } finally {
+      purgingId = '';
     }
   }
 
@@ -81,6 +105,15 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <label class="text-muted-foreground flex items-center gap-2 text-sm" data-testid="instances-show-deleted-label">
+        <input
+          type="checkbox"
+          checked={showDeleted}
+          onchange={(event) => { showDeleted = event.currentTarget.checked; loadData(); }}
+          data-testid="instances-show-deleted"
+        />
+        Show deleted
+      </label>
       <Button variant="outline" onclick={loadData} disabled={loading}>
         <RefreshCw class={loading ? 'size-4 animate-spin' : 'size-4'} />
         Refresh
@@ -106,7 +139,7 @@
         </Card.Title>
       </Card.Header>
       <Card.Content class="text-muted-foreground text-sm">
-        Includes running, stopped, migrating and retained instances.
+        {showDeleted ? 'Includes active and soft-deleted retained instances.' : 'Includes running, stopped, migrating and retained instances.'}
       </Card.Content>
     </Card.Root>
 
@@ -199,9 +232,23 @@
                 <Table.Cell>{item.domain || item.default_domain || '-'}</Table.Cell>
                 <Table.Cell>{item.host_port || '-'}</Table.Cell>
                 <Table.Cell class="text-right">
-                  <Button size="sm" variant="outline" href={`/instances/${item.id}`}>
-                    View
-                  </Button>
+                  <div class="flex justify-end gap-2">
+                    <Button size="sm" variant="outline" href={`/instances/${item.id}`}>
+                      View
+                    </Button>
+                    {#if item.retention_state === 'deleted' || item.status === 'deleted'}
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onclick={() => handlePurge(item)}
+                        disabled={purgingId === item.id}
+                        data-testid={`instance-purge-${item.id}`}
+                      >
+                        <Trash2 class="size-3.5" />
+                        {purgingId === item.id ? 'Purging...' : 'Purge'}
+                      </Button>
+                    {/if}
+                  </div>
                 </Table.Cell>
               </Table.Row>
             {/each}

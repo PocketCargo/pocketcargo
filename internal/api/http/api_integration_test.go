@@ -2967,6 +2967,65 @@ func TestInstanceDeleteReleasesDomainForReuse(t *testing.T) {
 	}
 }
 
+func TestDeletedInstanceHiddenFromDefaultListAndNameReusable(t *testing.T) {
+	baseURL, shutdown := startTestApp(t)
+	defer shutdown()
+
+	user := registerAndLogin(t, baseURL, "instance-delete-name-reuse")
+	_, groupID := createHostAndGroup(t, baseURL, user.Token, "instance-delete-name-reuse")
+
+	var first map[string]any
+	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
+		"group_id": groupID,
+		"name":     "reusable-name",
+		"status":   "stopped",
+	}, http.StatusCreated, &first)
+	firstID, _ := first["id"].(string)
+	if firstID == "" {
+		t.Fatalf("expected first instance id")
+	}
+
+	doJSONAuth(t, http.MethodDelete, baseURL+"/api/instances/"+firstID, user.Token, nil, http.StatusAccepted, nil)
+	waitForInstanceStatus(t, baseURL, user.Token, firstID, "deleted")
+
+	var deletedFirst map[string]any
+	doJSONAuth(t, http.MethodGet, baseURL+"/api/instances/"+firstID, user.Token, nil, http.StatusOK, &deletedFirst)
+	deletedName := strings.TrimSpace(fmt.Sprint(deletedFirst["name"]))
+	if deletedName == "reusable-name" || !strings.Contains(deletedName, "-deleted-"+firstID) {
+		t.Fatalf("expected soft-deleted instance name to be suffixed, got %q", deletedName)
+	}
+
+	listIDs := func(query string) map[string]map[string]any {
+		t.Helper()
+		var listed struct {
+			Items []map[string]any `json:"items"`
+		}
+		doJSONAuth(t, http.MethodGet, baseURL+"/api/instances"+query, user.Token, nil, http.StatusOK, &listed)
+		out := map[string]map[string]any{}
+		for _, item := range listed.Items {
+			out[fmt.Sprint(item["id"])] = item
+		}
+		return out
+	}
+
+	if _, ok := listIDs("")[firstID]; ok {
+		t.Fatalf("expected deleted instance to be hidden from default instance list")
+	}
+	if _, ok := listIDs("?include_deleted=1")[firstID]; !ok {
+		t.Fatalf("expected include_deleted=1 to return the retained instance")
+	}
+
+	var second map[string]any
+	doJSONAuth(t, http.MethodPost, baseURL+"/api/instances", user.Token, map[string]any{
+		"group_id": groupID,
+		"name":     "reusable-name",
+		"status":   "stopped",
+	}, http.StatusCreated, &second)
+	if strings.TrimSpace(fmt.Sprint(second["name"])) != "reusable-name" {
+		t.Fatalf("expected reused name, got %v", second["name"])
+	}
+}
+
 func TestInstanceBackupModeSwitchRequiresStopped(t *testing.T) {
 	baseURL, shutdown := startTestApp(t)
 	defer shutdown()
@@ -3678,7 +3737,60 @@ func TestVPSDeleteFlowEventuallyDeleted(t *testing.T) {
 		doJSONAuth(t, http.MethodGet, baseURL+"/api/instances/"+instanceID, user.Token, nil, http.StatusOK, &ins)
 
 		if host["status"] == "deleted" && group["status"] == "deleted" && ins["status"] == "deleted" {
-			return
+			var listedInstances struct {
+				Items []map[string]any `json:"items"`
+			}
+			doJSONAuth(t, http.MethodGet, baseURL+"/api/instances", user.Token, nil, http.StatusOK, &listedInstances)
+			for _, item := range listedInstances.Items {
+				if fmt.Sprint(item["id"]) == instanceID {
+					t.Fatalf("expected deleted instance to be hidden from default list")
+				}
+			}
+			var listedVPS struct {
+				Items []map[string]any `json:"items"`
+			}
+			doJSONAuth(t, http.MethodGet, baseURL+"/api/vps", user.Token, nil, http.StatusOK, &listedVPS)
+			for _, item := range listedVPS.Items {
+				if fmt.Sprint(item["vps_id"]) == groupID {
+					t.Fatalf("expected deleted VPS to be hidden from default list")
+				}
+			}
+			var purgeResp map[string]any
+			doJSONAuth(t, http.MethodPost, baseURL+"/api/instances/"+instanceID+"/purge?force=1", user.Token, nil, http.StatusAccepted, &purgeResp)
+			if purgeResp["state"] != "purge_queued" {
+				t.Fatalf("expected purge_queued, got %v", purgeResp["state"])
+			}
+			purgeDeadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(purgeDeadline) {
+				req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/instances/"+instanceID, nil)
+				req.Header.Set("Authorization", user.Token)
+				resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+				if err != nil {
+					t.Fatalf("request failed while waiting purge completion: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusNotFound {
+					var replacement map[string]any
+					doJSONAuth(t, http.MethodPost, baseURL+"/api/hosts", user.Token, map[string]any{
+						"name":        "vps-delete-flow-host",
+						"access_mode": "ssh",
+						"status":      "running",
+						"ip":          "10.0.0.20",
+						"ssh_user":    "root",
+						"ssh_port":    22,
+						"ssh_key":     "ssh-rsa AAAA",
+					}, http.StatusCreated, &replacement)
+					hostID, _ := replacement["id"].(string)
+					doJSONAuth(t, http.MethodPost, baseURL+"/api/groups", user.Token, map[string]any{
+						"host_id": hostID,
+						"name":    "vps-delete-flow-group",
+						"status":  "running",
+					}, http.StatusCreated, nil)
+					return
+				}
+				time.Sleep(150 * time.Millisecond)
+			}
+			t.Fatalf("expected purged instance record to be removed")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
