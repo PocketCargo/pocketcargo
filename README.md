@@ -138,6 +138,8 @@ Cloudflare envs:
 - `POCKETCARGO_BACKUP_DRY_RUN=true` enables dry-run backup artifact generation (useful for tests/dev).
 - `POCKETCARGO_BACKUP_AGENT_ADMIN_URL` is the control-plane URL reachable from managed hosts.
 - `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` secures backup-agent callback APIs.
+- `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS` optionally accepts the prior
+  HMAC secret during rotation; see [HMAC rotation](docs/configuration.md#backup-agent-hmac-rotation).
 - Rootless hosts run the agent from the host's pinned `pocketcargo-tools` image.
   Versioned release manifests supply the digest; see [release assets](docs/releases.md).
 - Legacy hosts retain the standalone agent installer. It pushes a binary from
@@ -156,7 +158,7 @@ Cloudflare envs:
   - `POCKETCARGO_BACKUP_STORAGE_FORCE_PATH_STYLE`
 
 Backup note:
-- the backup-agent HMAC secret uses only `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` as the final env name
+- the backup-agent HMAC secret uses only `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` and `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS` as the final env names
 - backup-agent object storage should be configured globally on the agent/runtime side
 - instance-level backup config should only vary by object path/prefix and runtime metadata
 - instances now use host-mounted runtime directories under `/opt/pocketcargo/instances/<instance_id>/`
@@ -332,6 +334,7 @@ The host was reprovisioned and got a new SSH host key. Clear the stored fingerpr
 **Backup-agent HMAC errors (401 Invalid signature)**
 
 - Ensure the backup-agent HMAC secret is identical on both the control plane (Settings → Configuration or legacy `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET`) and all managed agents.
+- During rotation, the control plane also accepts the previous secret. Apply the new configuration to each running host from the VPS detail page **Sync agent** button or `pccli vps sync-agent <vps-id>`; see [HMAC rotation](docs/configuration.md#backup-agent-hmac-rotation).
 - Agents derive a per-worker key from the master secret via HKDF; both sides must run the same binary version.
 - Check clock drift: requests older than 30 seconds are rejected. Use NTP on both the control plane and managed hosts.
 
@@ -341,7 +344,7 @@ The task executor recovers tasks left in `running` by a previous process and que
 
 ## License
 
-PocketCargo is licensed under the MIT License. See [LICENSE](./LICENSE).
+PocketCargo is licensed under the MIT License. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
 ## Community
 

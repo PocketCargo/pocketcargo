@@ -28,8 +28,8 @@ We will coordinate disclosure timing with the reporter and credit the reporter i
 ## Hardening guidance
 
 Operators are strongly encouraged to:
-- Set `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` to a 32-byte hex value (`openssl rand -hex 32`)
-- Set `POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` when enabling the backup-agent runtime; the server refuses to start the backup-agent routes without it
+- Set `POCKETCARGO_MASTER_KEY` (or `POCKETCARGO_MASTER_KEY_FILE` with mode 0600) for secret encryption; keep an offline backup outside the data directory
+- Configure the backup-agent admin URL and HMAC secret in **Settings → Configuration → Backups** (legacy environment values are imported on first start); the server refuses backup-agent routes without a current HMAC secret
 - Restrict `pb_data/` and `.env` to the service user (mode 0600)
 - Run the server behind a reverse proxy with TLS termination
 - Enable SSH-key-only auth on managed hosts; password bootstrap should be a one-time path

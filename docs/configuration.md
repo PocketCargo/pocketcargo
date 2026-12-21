@@ -48,12 +48,46 @@ authenticated settings endpoint.
 - The master key must stay outside the database and its backups. Losing it makes
   stored secrets unrecoverable. For production, prefer a `0600` key file via
   `POCKETCARGO_MASTER_KEY_FILE` and keep an offline backup.
-- Master key rotation supports `POCKETCARGO_MASTER_KEY_PREVIOUS` (comma
-  separated) while old ciphertexts are re-encrypted.
+- Master key rotation: set the new `POCKETCARGO_MASTER_KEY` and list retired
+  keys in `POCKETCARGO_MASTER_KEY_PREVIOUS` (comma separated). On startup,
+  stored settings, host keys/passwords, secret environment values and origin
+  TLS keys encrypted with a previous key are re-encrypted with the current key;
+  remove the previous keys after startup completes and verify access.
 
 The SQLite file itself is not encrypted; field-level encryption protects secret
 values in database copies and backups, while full-disk protection (for example
 LUKS) remains an optional deployment-level control.
+
+## Backup-agent HMAC rotation
+
+Backup agents sign every callback request with a per-worker key derived via
+HKDF-SHA256 from the shared HMAC secret. Two settings support zero-downtime
+rotation:
+
+- `backup.hmac_secret` (current): written to agents and used by them to sign.
+- `backup.hmac_secret_previous` (previous): optional; the server accepts
+  signatures derived from either the current or previous secret.
+
+When `backup.hmac_secret` is changed from the UI/API without explicitly setting
+or clearing `backup.hmac_secret_previous`, PocketCargo automatically stores the
+prior current secret as the previous secret. Rotate in this order:
+
+1. Set a new `backup.hmac_secret`. Existing agents continue signing with the
+   old secret, which is accepted as the previous secret.
+2. Push the new configuration to each running host agent by clicking **Sync
+   agent** on the VPS detail page or running
+   `pccli vps sync-agent <vps-id>`. This rewrites the host's global agent
+   configuration and waits for the agent to acknowledge it, without restarting
+   any instance.
+3. After every managed host has reported a successful agent sync and backups
+   succeed, clear `backup.hmac_secret_previous`. Old signatures are then
+   rejected.
+
+Do not clear `backup.hmac_secret_previous` until all managed hosts have picked
+up the new current secret. The legacy environment names
+`POCKETCARGO_BACKUP_AGENT_HMAC_SECRET` and
+`POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS` are imported on first startup
+like other legacy settings.
 
 ## Instance ingress and domains
 

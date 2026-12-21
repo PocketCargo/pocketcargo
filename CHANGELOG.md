@@ -5,6 +5,21 @@ All notable changes to PocketCargo are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Master-key rotation with `POCKETCARGO_MASTER_KEY_PREVIOUS` now re-encrypts
+  matching stored settings, host SSH secrets, secret environment values and
+  instance origin TLS keys with the active key during startup.
+- Backup-agent HMAC secret rotation accepts both the current secret and an
+  optional previous secret. Replacing the current secret automatically keeps
+  the prior value as `backup.hmac_secret_previous` until it is cleared, so
+  agents can be refreshed gradually without downtime. Running hosts can be
+  refreshed directly with the VPS **Sync agent** action / `POST
+  /api/vps/{id}/sync-agent` without restarting instances. Legacy agents now
+  refresh their global configuration on instance config sync.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

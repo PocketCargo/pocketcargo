@@ -9,13 +9,14 @@ native host management requires Linux. Other architectures are not released yet.
 
 | Output | Purpose |
 | --- | --- |
-| PC and agent `.tar.gz` archives | Native executables and license files |
+| PC and agent `.tar.gz` archives | Native executables, license files and third-party notices |
 | `pocketcargo-ui-<version>.zip` | Standalone static UI, editable API address and hosting instructions |
 | `pocketcargo-linux-amd64` | Raw executable transferred during provider setup |
 | `pocketcargo-agent-linux-amd64` | Raw agent executable for legacy host installation |
 | `ghcr.io/pocketcargo/pocketcargo:<version>` | Control plane |
 | `ghcr.io/pocketcargo/pocketcargo-tools:<version>` | Agent, Litestream, sqlite3 and filesystem tools |
 | `pocketcargo-install-linux-amd64.json` | Version, archive URLs/SHA256 and immutable tools image digest |
+| `THIRD_PARTY_NOTICES.md` | Full third-party notices and license texts for release artifacts |
 | `checksums.txt` | Checksums for every release attachment |
 
 Deploy the UI archive on your own static host; it is independent of the backend
@@ -27,9 +28,21 @@ Changing application image versions does not change the host's tools pin.
 
 `build/release-dependencies.json` fixes Docker/static rootless bundles and Litestream
 with trusted-source URLs and SHA256 values. Preparation verifies downloaded bytes
-before building image contexts. The images include PC's license; tools also include
-Litestream's license and source/package notices. These notices do not replace the
-full dependency and contributor rights review, which remains outstanding.
+before building image contexts. The control-plane image includes PC's license and
+`THIRD_PARTY_NOTICES.md`; the tools image also includes Litestream's license, the
+generated third-party notices and an `alpine-packages.txt` manifest of installed
+Alpine packages (name, version, license and source origin) under
+`/usr/share/licenses/pocketcargo-tools/`. The release archives, raw release directory
+and standalone UI archive also carry `THIRD_PARTY_NOTICES.md`.
+
+`THIRD_PARTY_NOTICES.md` is generated from the locked Go modules and frontend npm
+package tree, plus the static Alpine/Litestream license texts in
+`scripts/release/static-licenses/`. Regenerate or verify it with:
+
+```sh
+python3 scripts/release/generate_notices.py
+python3 scripts/release/generate_notices.py --check
+```
 
 ## Automatic installation
 
@@ -128,6 +141,7 @@ Local development checks (no publishing):
 ```sh
 go test ./...
 python3 -m unittest discover -s scripts/release -p 'test_*.py'
+python3 scripts/release/generate_notices.py --check
 goreleaser check
 goreleaser release --snapshot --clean
 (cd frontend && npm ci && npm run build)
