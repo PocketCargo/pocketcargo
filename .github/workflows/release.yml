@@ -47,6 +47,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Verify third-party notices
+        run: python3 scripts/release/generate_notices.py --check
       - name: Build tagged binaries and archives without publishing
         if: github.event_name == 'push'
         uses: goreleaser/goreleaser-action@v6

@@ -11,6 +11,8 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -
  for tool in tar gzip stat find chown; do command -v "$tool" >/dev/null; done
  test -s /usr/share/licenses/pocketcargo-tools/pocketcargo.LICENSE
  test -s /usr/share/licenses/pocketcargo-tools/litestream.LICENSE
+ test -s /usr/share/licenses/pocketcargo-tools/THIRD_PARTY_NOTICES.md
+ test -s /usr/share/licenses/pocketcargo-tools/alpine-packages.txt
 ' > "${TMPDIR:-/tmp}/pc-tools-smoke.txt"
 grep -F "pocketcargo-agent $version " "${TMPDIR:-/tmp}/pc-tools-smoke.txt" >/dev/null
 docker run --rm --network none --cap-drop ALL --read-only "$control" --version | grep -F "PocketCargo $version " >/dev/null

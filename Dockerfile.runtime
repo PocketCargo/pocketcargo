@@ -1,7 +1,9 @@
 # Build with Linux pocketcargo-agent and a checksum-verified Litestream binary
 # in the build context. Pin the resulting image digest in each host profile.
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates sqlite coreutils findutils tar gzip
+RUN apk add --no-cache ca-certificates sqlite coreutils findutils tar gzip \
+    && mkdir -p /usr/share/licenses/pocketcargo-tools \
+    && awk 'BEGIN { RS=""; FS="\n" } { p=""; v=""; l=""; o=""; for (i=1; i<=NF; i++) { if ($i ~ /^P:/) p=substr($i,3); else if ($i ~ /^V:/) v=substr($i,3); else if ($i ~ /^L:/) l=substr($i,3); else if ($i ~ /^o:/) o=substr($i,3); } if (p != "") printf "%s\t%s\t%s\t%s\n", p, v, l, o; }' /lib/apk/db/installed | sort > /usr/share/licenses/pocketcargo-tools/alpine-packages.txt
 COPY pocketcargo-agent /usr/local/bin/pocketcargo-agent
 COPY litestream /usr/local/bin/litestream
 COPY licenses/ /usr/share/licenses/pocketcargo-tools/

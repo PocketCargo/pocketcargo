@@ -23,7 +23,7 @@ class ReleaseBundleTests(unittest.TestCase):
             (build / "_app/main.js").write_text("fixture")
             archive = bundle.package_frontend(build, root, "v1.2.3")
             with zipfile.ZipFile(archive) as package:
-                self.assertEqual(set(package.namelist()), {"index.html", "pc-config.js", "_app/main.js", "LICENSE", "README.md"})
+                self.assertEqual(set(package.namelist()), {"index.html", "pc-config.js", "_app/main.js", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"})
             (build / "escape").symlink_to(root / "elsewhere")
             with self.assertRaises(ValueError):
                 bundle.package_frontend(build, root, "v1.2.3")

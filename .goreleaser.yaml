@@ -45,6 +45,7 @@ archives:
     files:
       - README.md
       - LICENSE
+      - THIRD_PARTY_NOTICES.md
 
   - id: pocketcargo-agent
     ids: [pocketcargo-agent]
@@ -52,6 +53,7 @@ archives:
     formats: [tar.gz]
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.md
 
 checksum:
   name_template: "checksums.txt"

@@ -112,6 +112,7 @@ def package_frontend(build, output, version):
             if file.is_file():
                 target.write(file, file.relative_to(build))
         target.write("LICENSE", "LICENSE")
+        target.write("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")
         target.write("docs/frontend-deployment.md", "README.md")
     return archive
 
@@ -138,6 +139,9 @@ def prepare(args):
     shutil.copyfile(agent, agent_asset)
     agent_asset.chmod(0o755)
     shutil.copyfile("LICENSE", control / "LICENSE")
+    shutil.copyfile("THIRD_PARTY_NOTICES.md", control / "THIRD_PARTY_NOTICES.md")
+    shutil.copyfile("THIRD_PARTY_NOTICES.md", output / "THIRD_PARTY_NOTICES.md")
+    shutil.copyfile("THIRD_PARTY_NOTICES.md", preview / "THIRD_PARTY_NOTICES.md")
     (control / "workspace/pb_data").mkdir(parents=True, exist_ok=True)
     (control / "workspace/pb_data/.keep").touch()
     ui = package_frontend("frontend/build", output, version)
@@ -145,10 +149,11 @@ def prepare(args):
     licenses = tools / "licenses"
     licenses.mkdir(exist_ok=True)
     shutil.copyfile("LICENSE", licenses / "pocketcargo.LICENSE")
+    shutil.copyfile("THIRD_PARTY_NOTICES.md", licenses / "THIRD_PARTY_NOTICES.md")
     ls = download(dependencies["litestream"], args.cache)
     extract_litestream(ls, tools / "litestream")
     shutil.copyfile(download(dependencies["litestream_license"], args.cache), licenses / "litestream.LICENSE")
-    (licenses / "NOTICE").write_text("PocketCargo: MIT; corresponding source: https://github.com/" + repository + "\nLitestream: Apache-2.0; source: https://github.com/benbjohnson/litestream/tree/v" + dependencies["litestream_version"] + "\nAlpine packages retain their individual licenses; exact installed package metadata is available via apk info. Source/package recipes: https://gitlab.alpinelinux.org/alpine/aports\n")
+    (licenses / "NOTICE").write_text("PocketCargo: MIT; corresponding source: https://github.com/" + repository + "\nLitestream: Apache-2.0; source: https://github.com/benbjohnson/litestream/tree/v" + dependencies["litestream_version"] + "\nAlpine packages retain their individual licenses; full third-party notices and the installed package manifest are in THIRD_PARTY_NOTICES.md and alpine-packages.txt. Source/package recipes: https://gitlab.alpinelinux.org/alpine/aports\n")
     for role in ["docker", "rootless"]:
         shutil.copyfile(download(dependencies[role], args.cache), preview / (role + ".tgz"))
     for archive in dist.glob("*.tar.gz"):
