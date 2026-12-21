@@ -256,6 +256,44 @@ func (c *Codec) EncryptFor(purpose, binding, plaintext string) (string, error) {
 	return PrefixV2 + c.current.id + ":" + base64.StdEncoding.EncodeToString(payload), nil
 }
 
+// ReencryptFor rewrites a legacy v1 or previous-key v2 ciphertext using the
+// current master key. It returns the original value and changed=false when the
+// value is empty, plaintext, or already encrypted with the current key. It is
+// used for online master-key rotation after POCKETCARGO_MASTER_KEY_PREVIOUS is
+// configured.
+func (c *Codec) ReencryptFor(purpose, binding, value string) (string, bool, error) {
+	if strings.TrimSpace(value) == "" {
+		return value, false, nil
+	}
+	if !strings.HasPrefix(value, Prefix) && !strings.HasPrefix(value, PrefixV2) {
+		return value, false, nil
+	}
+	if strings.HasPrefix(value, PrefixV2) {
+		parts := strings.SplitN(strings.TrimPrefix(value, PrefixV2), ":", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return "", false, errors.New("invalid v2 encrypted payload")
+		}
+		if c != nil && parts[0] == c.current.id && len(c.current.key) > 0 {
+			return value, false, nil
+		}
+	}
+	if c == nil || len(c.current.key) == 0 {
+		if c != nil && c.initErr != nil {
+			return "", false, c.initErr
+		}
+		return "", false, ErrKeyNotConfigured
+	}
+	plaintext, err := c.DecryptFor(purpose, binding, value)
+	if err != nil {
+		return "", false, err
+	}
+	encrypted, err := c.EncryptFor(purpose, binding, plaintext)
+	if err != nil {
+		return "", false, err
+	}
+	return encrypted, encrypted != value, nil
+}
+
 // DecryptFor decrypts a v2 value produced for the same purpose and binding.
 // Legacy v1 values are decrypted with the legacy key. Values without a known
 // prefix are returned unchanged so plaintext legacy columns remain readable.

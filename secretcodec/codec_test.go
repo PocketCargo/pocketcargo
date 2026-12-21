@@ -80,6 +80,74 @@ func TestLegacyV1Decryption(t *testing.T) {
 	}
 }
 
+func TestReencryptForUsesCurrentKey(t *testing.T) {
+	firstKey := make([]byte, 32)
+	secondKey := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, firstKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(rand.Reader, secondKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envMasterKey, hex.EncodeToString(firstKey))
+	t.Setenv(envMasterKeyFile, "")
+	t.Setenv(envMasterKeyPrevious, "")
+	t.Setenv(envLegacyKey, "")
+	oldCodec := FromEnvironment()
+	oldCT, err := oldCodec.EncryptFor("settings", "backup.hmac_secret", "rotated-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(envMasterKey, hex.EncodeToString(secondKey))
+	t.Setenv(envMasterKeyPrevious, hex.EncodeToString(firstKey))
+	newCodec := FromEnvironment()
+	if upgraded, changed, err := newCodec.ReencryptFor("settings", "backup.hmac_secret", oldCT); err != nil || !changed || upgraded == oldCT {
+		t.Fatalf("reencrypt previous-key ciphertext: changed=%v err=%v", changed, err)
+	} else {
+		if plain, err := newCodec.DecryptFor("settings", "backup.hmac_secret", upgraded); err != nil || plain != "rotated-value" {
+			t.Fatalf("decrypt reencrypted value: %q, %v", plain, err)
+		}
+		if again, changed, err := newCodec.ReencryptFor("settings", "backup.hmac_secret", upgraded); err != nil || changed || again != upgraded {
+			t.Fatalf("current-key ciphertext should be unchanged: changed=%v err=%v", changed, err)
+		}
+		t.Setenv(envMasterKeyPrevious, "")
+		withoutPrevious := FromEnvironment()
+		if plain, err := withoutPrevious.DecryptFor("settings", "backup.hmac_secret", upgraded); err != nil || plain != "rotated-value" {
+			t.Fatalf("decrypt reencrypted value without previous key: %q, %v", plain, err)
+		}
+	}
+}
+
+func TestReencryptForUpgradesLegacyV1(t *testing.T) {
+	legacy := "legacy-key-for-reencrypt"
+	testMasterKey(t)
+	t.Setenv(envLegacyKey, legacy)
+	legacyRoot := sha256.Sum256([]byte(legacy))
+	block, err := aes.NewCipher(legacyRoot[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		t.Fatal(err)
+	}
+	old := Prefix + base64.StdEncoding.EncodeToString(append(nonce, gcm.Seal(nil, nonce, []byte("legacy-value"), nil)...))
+
+	codec := FromEnvironment()
+	upgraded, changed, err := codec.ReencryptFor("host", "hosts.ssh_key", old)
+	if err != nil || !changed || !strings.HasPrefix(upgraded, PrefixV2) {
+		t.Fatalf("upgrade legacy ciphertext: changed=%v err=%v", changed, err)
+	}
+	if plain, err := codec.DecryptFor("host", "hosts.ssh_key", upgraded); err != nil || plain != "legacy-value" {
+		t.Fatalf("decrypt upgraded value: %q, %v", plain, err)
+	}
+}
+
 func TestKeyIDRotationAndWrongKey(t *testing.T) {
 	firstKey := make([]byte, 32)
 	secondKey := make([]byte, 32)

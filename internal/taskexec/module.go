@@ -69,15 +69,15 @@ func (Module) Register(builder *appkit.Builder) error {
 			releaseLock()
 			return err
 		}
+		if migratedHosts, migratedEnvs, migratedSettings, migratedDomains, migrateErr := pbstore.MigrateStoredSecrets(runtime.App); migrateErr != nil {
+			releaseLock()
+			return migrateErr
+		} else if migratedHosts > 0 || migratedEnvs > 0 || migratedSettings > 0 || migratedDomains > 0 {
+			builder.Logger().InfoContext(ctx, "upgraded stored secrets to active v2 key", "hosts", migratedHosts, "envs", migratedEnvs, "settings", migratedSettings, "instance_domains", migratedDomains)
+		}
 		if err = settings.Refresh(runtime.App); err != nil {
 			releaseLock()
 			return err
-		}
-		if migratedHosts, migratedEnvs, migrateErr := pbstore.MigrateStoredSecrets(runtime.App); migrateErr != nil {
-			releaseLock()
-			return migrateErr
-		} else if migratedHosts > 0 || migratedEnvs > 0 {
-			builder.Logger().InfoContext(ctx, "upgraded stored secrets to v2 ciphertext", "hosts", migratedHosts, "envs", migratedEnvs)
 		}
 		if err = recoverInterruptedTasks(ctx, runtime.App); err != nil {
 			releaseLock()
