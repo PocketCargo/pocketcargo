@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,18 @@ func TestRootlessAgentConfigLifecycle(t *testing.T) {
 	cfg := corecfg.BackupRuntimeConfig{AdminURL: "http://127.0.0.1:1", HMACSecret: "fixture-only-not-a-production-key"}
 	if err = Install(ctx, host, cfg); err != nil {
 		t.Fatal(err)
+	}
+	rotated := cfg
+	rotated.HMACSecret = "fixture-only-rotated-not-a-production-key"
+	if err = SyncHostConfig(ctx, host, rotated); err != nil {
+		t.Fatal("sync rotated host config:", err)
+	}
+	rawConfig, err := os.ReadFile(filepath.Join(profile.ConfigRoot, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawConfig), rotated.HMACSecret) {
+		t.Fatal("host agent config did not receive the rotated HMAC secret")
 	}
 	instance := &domain.Instance{ID: "p3-config-instance", Status: domain.InstanceStatusStopped, BackupMode: "daily_full", CurrentGeneration: "reserved-generation"}
 	if err = SyncInstanceConfig(ctx, host, instance, cfg); err != nil {

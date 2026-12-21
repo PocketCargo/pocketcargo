@@ -213,6 +213,18 @@ func Update(app core.App, input UpdateInput) ([]Field, error) {
 	if len(plan) == 0 {
 		return List(app)
 	}
+	// Changing the backup-agent HMAC secret keeps the previous value accepted
+	// unless the caller explicitly provides or clears the previous key. This
+	// lets agents roll over gradually without the operator re-entering the old
+	// (write-only) secret.
+	if current, ok := plan[KeyBackupHMACSecret]; ok && current != "" {
+		if _, explicitPrevious := plan[KeyBackupHMACSecretPrevious]; !explicitPrevious {
+			previous := strings.TrimSpace(Get(KeyBackupHMACSecret))
+			if previous != "" && previous != current {
+				plan[KeyBackupHMACSecretPrevious] = previous
+			}
+		}
+	}
 
 	codec := secretcodec.FromEnvironment()
 	keys := make([]string, 0, len(plan))

@@ -32,6 +32,7 @@ const (
 
 	KeyBackupAdminURL            = "backup.admin_url"
 	KeyBackupHMACSecret          = "backup.hmac_secret"
+	KeyBackupHMACSecretPrevious  = "backup.hmac_secret_previous"
 	KeyBackupStorageProvider     = "backup.storage_provider"
 	KeyBackupStorageBucket       = "backup.storage_bucket"
 	KeyBackupStorageObjectPrefix = "backup.storage_object_prefix"
@@ -145,6 +146,7 @@ var definitions = []Definition{
 	// Backup
 	{Key: KeyBackupAdminURL, Group: "backup", Label: "Backup agent admin URL", Description: "Control-plane URL reachable from managed hosts by the backup agent.", Kind: KindString, Env: []string{"POCKETCARGO_BACKUP_AGENT_ADMIN_URL"}},
 	{Key: KeyBackupHMACSecret, Group: "backup", Label: "Backup agent HMAC secret", Description: "Shared secret used to sign agent requests. Stored encrypted.", Kind: KindSecret, Env: []string{"POCKETCARGO_BACKUP_AGENT_HMAC_SECRET"}},
+	{Key: KeyBackupHMACSecretPrevious, Group: "backup", Label: "Previous backup agent HMAC secret", Description: "Optional previous secret also accepted while rotating agents. Filled automatically with the prior current secret when the current secret changes; clear after all agents use the new secret. Stored encrypted.", Kind: KindSecret, Env: []string{"POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS"}},
 	{Key: KeyBackupStorageProvider, Group: "backup", Label: "Storage provider", Description: "Object storage provider (currently s3).", Kind: KindString, Default: "s3", Env: []string{"POCKETCARGO_BACKUP_STORAGE_PROVIDER"}},
 	{Key: KeyBackupStorageBucket, Group: "backup", Label: "Bucket", Description: "S3-compatible bucket name.", Kind: KindString, Env: []string{"POCKETCARGO_BACKUP_STORAGE_BUCKET"}},
 	{Key: KeyBackupStorageObjectPrefix, Group: "backup", Label: "Object prefix", Description: "Key prefix inside the bucket used to namespace backups.", Kind: KindString, Env: []string{"POCKETCARGO_BACKUP_STORAGE_OBJECT_PREFIX"}},

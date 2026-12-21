@@ -67,21 +67,27 @@ func verifyWorkerRequest(w http.ResponseWriter, r *http.Request) (string, []byte
 		return "", nil, false
 	}
 
-	masterSecret, err := workerHMACSecret()
+	masterSecrets, err := workerHMACSecrets()
 	if err != nil {
 		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "backup agent HMAC secret is not configured"})
 		return "", nil, false
 	}
 
-	derivedKey, err := workerDerivedSecret(masterSecret, workerID)
-	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to derive worker key"})
-		return "", nil, false
-	}
-
 	canonicalPath := canonicalPathWithQuery(r.URL)
-	expected := computeWorkerSignature(r.Method, canonicalPath, timestampRaw, nonce, workerID, derivedKey, body)
-	if !hmac.Equal([]byte(signature), []byte(expected)) {
+	valid := false
+	for _, masterSecret := range masterSecrets {
+		derivedKey, err := workerDerivedSecret(masterSecret, workerID)
+		if err != nil {
+			common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to derive worker key"})
+			return "", nil, false
+		}
+		expected := computeWorkerSignature(r.Method, canonicalPath, timestampRaw, nonce, workerID, derivedKey, body)
+		if hmac.Equal([]byte(signature), []byte(expected)) {
+			valid = true
+			break
+		}
+	}
+	if !valid {
 		common.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "Invalid signature"})
 		return "", nil, false
 	}
@@ -95,11 +101,24 @@ func verifyWorkerRequest(w http.ResponseWriter, r *http.Request) (string, []byte
 }
 
 func workerHMACSecret() (string, error) {
-	secret := strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret))
-	if secret == "" {
-		return "", errors.New("backup agent HMAC secret is not configured")
+	secrets, err := workerHMACSecrets()
+	if err != nil {
+		return "", err
 	}
-	return secret, nil
+	return secrets[0], nil
+}
+
+func workerHMACSecrets() ([]string, error) {
+	current := strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret))
+	if current == "" {
+		return nil, errors.New("backup agent HMAC secret is not configured")
+	}
+	secrets := []string{current}
+	previous := strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecretPrevious))
+	if previous != "" && previous != current {
+		secrets = append(secrets, previous)
+	}
+	return secrets, nil
 }
 
 // workerDerivedSecret derives a per-worker HMAC key via HKDF-SHA256 so that a

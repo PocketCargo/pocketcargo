@@ -47,13 +47,13 @@ func (h RestartInstanceHandler) Handle(ctx context.Context, task *domain.Task) e
 		return err
 	}
 
-	if host != nil && host.RuntimeProfile != nil {
-		running := *instance
-		running.Status = domain.InstanceStatusRunning
-		if err := agentexec.SyncInstanceConfig(ctx, host, &running, config.LoadBackupRuntime()); err != nil && !errors.Is(err, agentexec.ErrAgentRuntimeDisabled) {
-			saveInstanceRuntimeError(ctx, h.services, instance, err)
-			return err
-		}
+	running := *instance
+	running.Status = domain.InstanceStatusRunning
+	if syncErr := agentexec.SyncInstanceConfig(ctx, host, &running, config.LoadBackupRuntime()); syncErr != nil &&
+		!errors.Is(syncErr, agentexec.ErrAgentRuntimeDisabled) &&
+		!errors.Is(syncErr, agentexec.ErrAgentHostUnmanageable) {
+		saveInstanceRuntimeError(ctx, h.services, instance, syncErr)
+		return syncErr
 	}
 	instance.Status = domain.InstanceStatusRunning
 	instance.RetentionState = domain.RetentionStateActive

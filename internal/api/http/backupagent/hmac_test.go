@@ -187,3 +187,91 @@ func TestCanonicalPathWithQuery_Nil(t *testing.T) {
 		t.Errorf("got %q want /", got)
 	}
 }
+
+func TestVerifyWorkerRequest_AcceptsPreviousSecretDuringRotation(t *testing.T) {
+	const current = "new-secret"
+	const previous = "old-secret"
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET", current)
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS", previous)
+
+	body := []byte(`{"instance_id":"rotation"}`)
+	workerID := "worker-rotation"
+	for _, tc := range []struct {
+		name   string
+		secret string
+	}{
+		{name: "current", secret: current},
+		{name: "previous", secret: previous},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := strconv.FormatInt(time.Now().Unix(), 10)
+			nonce := fmt.Sprintf("rotation-%s-%d", tc.name, time.Now().UnixNano())
+			key, err := workerDerivedSecret(tc.secret, workerID)
+			if err != nil {
+				t.Fatalf("derive key: %v", err)
+			}
+			sig := computeWorkerSignature(http.MethodPost, "/api/pocketcargo/backup-agent/heartbeat", ts, nonce, workerID, key, body)
+			req := httptest.NewRequest(http.MethodPost, "/api/pocketcargo/backup-agent/heartbeat", bytes.NewReader(body))
+			req.Header.Set("X-PC-Worker-Id", workerID)
+			req.Header.Set("X-PC-Timestamp", ts)
+			req.Header.Set("X-PC-Nonce", nonce)
+			req.Header.Set("X-PC-Signature", sig)
+			w := httptest.NewRecorder()
+			if _, _, ok := verifyWorkerRequest(w, req); !ok {
+				t.Fatalf("expected %s signed request to pass, status=%d body=%s", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+
+	t.Run("unrelated secret rejected", func(t *testing.T) {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		nonce := fmt.Sprintf("rotation-bad-%d", time.Now().UnixNano())
+		key, err := workerDerivedSecret("other-secret", workerID)
+		if err != nil {
+			t.Fatalf("derive key: %v", err)
+		}
+		sig := computeWorkerSignature(http.MethodPost, "/api/pocketcargo/backup-agent/heartbeat", ts, nonce, workerID, key, body)
+		req := httptest.NewRequest(http.MethodPost, "/api/pocketcargo/backup-agent/heartbeat", bytes.NewReader(body))
+		req.Header.Set("X-PC-Worker-Id", workerID)
+		req.Header.Set("X-PC-Timestamp", ts)
+		req.Header.Set("X-PC-Nonce", nonce)
+		req.Header.Set("X-PC-Signature", sig)
+		w := httptest.NewRecorder()
+		if _, _, ok := verifyWorkerRequest(w, req); ok {
+			t.Fatal("expected unrelated secret to be rejected")
+		}
+	})
+}
+
+func TestVerifyWorkerRequest_RejectsOldSecretAfterPreviousCleared(t *testing.T) {
+	const current = "new-secret"
+	const previous = "old-secret"
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET", current)
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS", "")
+
+	body := []byte(`{}`)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := fmt.Sprintf("rotation-cleared-%d", time.Now().UnixNano())
+	key, err := workerDerivedSecret(previous, "worker-cleared")
+	if err != nil {
+		t.Fatalf("derive key: %v", err)
+	}
+	sig := computeWorkerSignature(http.MethodPost, "/api/test", ts, nonce, "worker-cleared", key, body)
+	req := httptest.NewRequest(http.MethodPost, "/api/test", bytes.NewReader(body))
+	req.Header.Set("X-PC-Worker-Id", "worker-cleared")
+	req.Header.Set("X-PC-Timestamp", ts)
+	req.Header.Set("X-PC-Nonce", nonce)
+	req.Header.Set("X-PC-Signature", sig)
+	w := httptest.NewRecorder()
+	if _, _, ok := verifyWorkerRequest(w, req); ok {
+		t.Fatal("expected cleared previous secret to be rejected")
+	}
+}
+
+func TestRequireHMACSecret_PreviousAloneDoesNotSatisfyCurrent(t *testing.T) {
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET", "")
+	t.Setenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET_PREVIOUS", "old-secret")
+	if err := RequireHMACSecret(); err == nil {
+		t.Fatal("expected current HMAC secret to remain required")
+	}
+}

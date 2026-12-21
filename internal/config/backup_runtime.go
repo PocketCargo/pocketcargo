@@ -29,22 +29,24 @@ type BackupStorageConfig struct {
 }
 
 type BackupRuntimeConfig struct {
-	AdminURL         string
-	AgentBinaryPath  string
-	AgentDownloadURL string
-	AgentCachePath   string
-	HMACSecret       string
-	Storage          BackupStorageConfig
+	AdminURL           string
+	AgentBinaryPath    string
+	AgentDownloadURL   string
+	AgentCachePath     string
+	HMACSecret         string
+	HMACSecretPrevious string
+	Storage            BackupStorageConfig
 }
 
 func LoadBackupRuntime() BackupRuntimeConfig {
 	downloadURL := loadAgentDownloadURL()
 	return BackupRuntimeConfig{
-		AdminURL:         strings.TrimRight(strings.TrimSpace(settings.Get(settings.KeyBackupAdminURL)), "/"),
-		AgentBinaryPath:  resolveAgentBinaryPath(),
-		AgentDownloadURL: downloadURL,
-		AgentCachePath:   resolveAgentCachePath(downloadURL),
-		HMACSecret:       strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret)),
+		AdminURL:           strings.TrimRight(strings.TrimSpace(settings.Get(settings.KeyBackupAdminURL)), "/"),
+		AgentBinaryPath:    resolveAgentBinaryPath(),
+		AgentDownloadURL:   downloadURL,
+		AgentCachePath:     resolveAgentCachePath(downloadURL),
+		HMACSecret:         strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecret)),
+		HMACSecretPrevious: strings.TrimSpace(settings.Get(settings.KeyBackupHMACSecretPrevious)),
 		Storage: BackupStorageConfig{
 			Provider:       nonEmpty(settings.Get(settings.KeyBackupStorageProvider), "s3"),
 			Bucket:         strings.TrimSpace(settings.Get(settings.KeyBackupStorageBucket)),

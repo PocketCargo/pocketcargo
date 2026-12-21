@@ -222,3 +222,23 @@ export function bootstrapVPS(input: BootstrapHostInput): Promise<CreateVPSRespon
 export function retryHostAttachment(id: string, toolsImage = ''): Promise<{ task_id: string }> {
   return attachRequest(`/api/vps/${encodeURIComponent(id)}/retry-attach`, { tools_image: toolsImage.trim() });
 }
+export interface SyncVPSAgentResponse {
+  ok: boolean;
+  vps_id: string;
+  group_id: string;
+  host_id: string;
+  status: string;
+}
+
+export async function syncVPSAgent(id: string): Promise<SyncVPSAgentResponse> {
+  const token = requireToken();
+  const response = await authFetch(`${PB_URL}/api/vps/${encodeURIComponent(id)}/sync-agent`, {
+    method: 'POST',
+    headers: authHeader(token)
+  });
+  const payload = await parseJsonSafe<SyncVPSAgentResponse & { error?: string; message?: string }>(response);
+  if (!response.ok) {
+    throw new Error(payload.error || payload.message || 'Failed to sync backup agent');
+  }
+  return payload;
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, getVPSCredentials, isAuthInitialized, isLoggedIn, type Instance, type VPSCredentials, type VPS } from '$lib/api';
+  import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, getVPSCredentials, isAuthInitialized, isLoggedIn, syncVPSAgent, type Instance, type VPSCredentials, type VPS } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import * as Card from '$lib/components/ui/card';
@@ -16,6 +16,9 @@
   let error = $state('');
   let deleting = $state(false);
   let retrying = $state(false);
+  let syncingAgent = $state(false);
+  let syncAgentMessage = $state('');
+  let syncAgentError = $state('');
   let credentials = $state<VPSCredentials | null>(null);
   let credentialsLoading = $state(false);
   let credentialsError = $state('');
@@ -97,6 +100,22 @@
       error = err instanceof Error ? err.message : 'Failed to retry attachment';
     } finally {
       retrying = false;
+    }
+  }
+
+  async function handleSyncAgent() {
+    if (!vps) return;
+    syncingAgent = true;
+    syncAgentMessage = '';
+    syncAgentError = '';
+    try {
+      await syncVPSAgent(vps.vps_id);
+      syncAgentMessage = 'Backup agent configuration synchronized.';
+      await loadData(true);
+    } catch (err) {
+      syncAgentError = err instanceof Error ? err.message : 'Failed to sync backup agent';
+    } finally {
+      syncingAgent = false;
     }
   }
 
@@ -185,6 +204,12 @@
           <RefreshCw class={loading ? 'size-4 animate-spin' : 'size-4'} />
           Refresh
         </Button>
+        {#if isRunning(vps)}
+          <Button variant="outline" onclick={handleSyncAgent} disabled={syncingAgent || loading}>
+            <RefreshCw class={syncingAgent ? 'size-4 animate-spin' : 'size-4'} />
+            {syncingAgent ? 'Syncing agent...' : 'Sync agent'}
+          </Button>
+        {/if}
         <Button href={`/instances/new?vps_id=${encodeURIComponent(vps.vps_id)}`} disabled={!isRunning(vps)}>
           <Plus class="size-4" />
           Create Instance
@@ -205,6 +230,18 @@
       <Alert variant="destructive" data-testid="vps-detail-runtime-error">
         <AlertTitle>VPS setup failed</AlertTitle>
         <AlertDescription class="break-words whitespace-pre-wrap">{vps.error_message}</AlertDescription>
+      </Alert>
+    {/if}
+
+    {#if syncAgentError}
+      <Alert variant="destructive" data-testid="vps-detail-sync-agent-error">
+        <AlertTitle>Backup agent sync failed</AlertTitle>
+        <AlertDescription class="break-words whitespace-pre-wrap">{syncAgentError}</AlertDescription>
+      </Alert>
+    {:else if syncAgentMessage}
+      <Alert data-testid="vps-detail-sync-agent-success">
+        <AlertTitle>Backup agent synchronized</AlertTitle>
+        <AlertDescription>{syncAgentMessage}</AlertDescription>
       </Alert>
     {/if}
 

@@ -182,6 +182,12 @@ func Register(builder *appkit.Builder, resolve resolver, opts RegisterOptions) {
 				return
 			}
 			handleRetryAttachment(r.Context(), w, r, resolve, id)
+		case "sync-agent":
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			handleSyncAgent(r.Context(), w, r, resolve, id)
 		case vpsSubCredentials:
 			switch r.Method {
 			case http.MethodGet:

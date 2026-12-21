@@ -153,6 +153,42 @@ func TestSettingsConfigEncryptsSecretsAndRedactsAPI(t *testing.T) {
 		"values": map[string]string{"unknown.key": "value"},
 	}, http.StatusBadRequest, nil)
 
+	// Rotating the backup-agent HMAC secret automatically preserves the old
+	// secret as the accepted previous key until explicitly cleared.
+	const rotatedHMAC = "rotated-hmac-secret-for-import-test"
+	doJSONAuth(t, http.MethodPut, base+"/api/settings/config", user.Token, map[string]any{
+		"values": map[string]string{settings.KeyBackupHMACSecret: rotatedHMAC},
+	}, http.StatusOK, &updated)
+	if currentItem := findSettingItem(t, updated.Items, settings.KeyBackupHMACSecret); !currentItem.Configured || currentItem.Value != "" {
+		t.Fatalf("rotated HMAC secret should be configured and redacted: %+v", currentItem)
+	}
+	previousItem := findSettingItem(t, updated.Items, settings.KeyBackupHMACSecretPrevious)
+	if !previousItem.Secret || !previousItem.Configured || previousItem.Value != "" {
+		t.Fatalf("previous HMAC secret should be configured and redacted after rotation: %+v", previousItem)
+	}
+	if settings.Get(settings.KeyBackupHMACSecret) != rotatedHMAC {
+		t.Fatal("rotated HMAC secret did not resolve as current")
+	}
+	if settings.Get(settings.KeyBackupHMACSecretPrevious) != legacyHMAC {
+		t.Fatal("previous HMAC secret did not retain the prior current value")
+	}
+	var previousRows []*pbcore.Record
+	if err := app.RecordQuery(settings.Collection).AndWhere(dbx.HashExp{"key": settings.KeyBackupHMACSecretPrevious}).All(&previousRows); err != nil || len(previousRows) != 1 {
+		t.Fatalf("load previous hmac row: len=%d err=%v", len(previousRows), err)
+	}
+	if ciphertext := previousRows[0].GetString("secret_value"); ciphertext == "" || strings.Contains(ciphertext, legacyHMAC) || !strings.HasPrefix(ciphertext, "enc:v2:") {
+		t.Fatal("previous HMAC secret was not stored as v2 ciphertext")
+	}
+	doJSONAuth(t, http.MethodPut, base+"/api/settings/config", user.Token, map[string]any{
+		"clear": []string{settings.KeyBackupHMACSecretPrevious},
+	}, http.StatusOK, &updated)
+	if item := findSettingItem(t, updated.Items, settings.KeyBackupHMACSecretPrevious); item.Configured {
+		t.Fatal("cleared previous HMAC secret still reported configured")
+	}
+	if settings.Get(settings.KeyBackupHMACSecretPrevious) != "" {
+		t.Fatal("cleared previous HMAC secret still resolves")
+	}
+
 	// Clearing a secret replaces the ciphertext with an explicit empty row.
 	doJSONAuth(t, http.MethodPut, base+"/api/settings/config", user.Token, map[string]any{
 		"clear": []string{settings.KeyProviderDigitalOceanToken},

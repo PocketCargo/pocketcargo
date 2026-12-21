@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/pocketbase/pocketbase/tools/security"
 
 	agentcfg "github.com/pocketcargo/pocketcargo/internal/agent/config"
 	corecfg "github.com/pocketcargo/pocketcargo/internal/config"
@@ -183,6 +184,51 @@ func downloadAgentBinary(ctx context.Context, url string, cachePath string) ([]b
 	return binary, nil
 }
 
+// SyncHostConfig rewrites the host-level backup agent configuration from the
+// current installation settings and reloads the running agent, without
+// touching any instance. It is used to apply settings changes such as HMAC
+// secret rotation or storage credential updates.
+func SyncHostConfig(ctx context.Context, host *domain.Host, cfg corecfg.BackupRuntimeConfig) error {
+	if host == nil {
+		return errors.New("host is required")
+	}
+	if enabled, reason := RuntimeEnabled(cfg); !enabled {
+		return fmt.Errorf("%w: %s", ErrAgentRuntimeDisabled, reason)
+	}
+	if host.RuntimeProfile != nil {
+		r, err := newContainerRuntime(host)
+		if err != nil {
+			return err
+		}
+		if err := r.requireAgent(ctx); err != nil {
+			return err
+		}
+		revision := security.RandomString(24)
+		payload, err := r.global(cfg, revision)
+		if err != nil {
+			return err
+		}
+		if err := r.writeConfig(ctx, r.configPath(), payload); err != nil {
+			return fmt.Errorf("write agent config: %w", err)
+		}
+		if _, err := r.runner.Docker(ctx, "kill", "--signal", "HUP", r.name); err != nil {
+			return fmt.Errorf("reload agent: %w", err)
+		}
+		return r.waitReady(ctx, revision)
+	}
+	if err := validateManageableHost(host); err != nil {
+		return err
+	}
+	rt := runtime{host: host}
+	if err := rt.writeFile(ctx, remoteConfigPath, renderGlobalConfig(host, cfg), 0o600); err != nil {
+		return fmt.Errorf("write agent global config: %w", err)
+	}
+	if _, err := rt.runText(ctx, "sudo systemctl reload pocketcargo-agent.service"); err != nil {
+		return fmt.Errorf("reload agent service: %w", err)
+	}
+	return nil
+}
+
 func SyncInstanceConfig(ctx context.Context, host *domain.Host, instance *domain.Instance, cfg corecfg.BackupRuntimeConfig) error {
 	if host != nil && host.RuntimeProfile != nil && instance != nil {
 		return syncContainerConfig(ctx, host, instance, cfg)
@@ -199,6 +245,9 @@ func SyncInstanceConfig(ctx context.Context, host *domain.Host, instance *domain
 	}
 
 	rt := runtime{host: host}
+	if err := rt.writeFile(ctx, remoteConfigPath, renderGlobalConfig(host, cfg), 0o600); err != nil {
+		return fmt.Errorf("write agent global config: %w", err)
+	}
 	payload, err := json.MarshalIndent(buildInstanceConfig(instance, cfg), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal instance config: %w", err)
