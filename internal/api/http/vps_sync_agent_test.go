@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketcargo/pocketcargo/internal/domain"
 )
@@ -52,6 +53,19 @@ func TestVPSSyncAgentEndpointValidation(t *testing.T) {
 	}
 	if err := repos.Groups.Save(ctx, group); err != nil {
 		t.Fatalf("save running group: %v", err)
+	}
+	future := time.Now().UTC().Add(time.Hour)
+	upgradeTask := &domain.Task{Type: domain.TaskTypeUpgradeAgent, Status: domain.TaskStatusPending, HostID: host.ID, GroupID: group.ID, ScheduledAt: &future}
+	if err := repos.Tasks.Save(ctx, upgradeTask); err != nil {
+		t.Fatalf("save pending upgrade task: %v", err)
+	}
+	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps/"+group.ID+"/sync-agent", user.Token, nil, http.StatusConflict, &response)
+	if msg, _ := response["error"].(string); !strings.Contains(msg, "active backup-agent upgrade") {
+		t.Fatalf("unexpected active-upgrade error: %v", response)
+	}
+	upgradeTask.Status = domain.TaskStatusFailed
+	if err := repos.Tasks.Save(ctx, upgradeTask); err != nil {
+		t.Fatalf("mark upgrade task failed: %v", err)
 	}
 	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps/"+group.ID+"/sync-agent", user.Token, nil, http.StatusConflict, &response)
 	if msg, _ := response["error"].(string); !strings.Contains(msg, "host ssh key is missing") {

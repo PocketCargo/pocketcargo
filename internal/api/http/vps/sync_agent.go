@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketcargo/pocketcargo/internal/api/http/common"
 	"github.com/pocketcargo/pocketcargo/internal/config"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
@@ -33,6 +34,22 @@ func handleSyncAgent(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	if group.Status != domain.GroupStatusRunning || host.Status != domain.HostStatusRunning {
 		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": "VPS must be running before syncing its backup agent"})
+		return
+	}
+	active, err := services.App.FindRecordsByFilter(
+		"tasks",
+		"host={:host} && type='upgrade_agent' && (status='pending' || status='running')",
+		"",
+		1,
+		0,
+		dbx.Params{"host": host.ID},
+	)
+	if err != nil {
+		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(active) > 0 {
+		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": "wait for the active backup-agent upgrade task to finish"})
 		return
 	}
 

@@ -475,6 +475,6 @@ func Uninstall(ctx context.Context, host *domain.Host) error {
 			return err
 		}
 	}
-	_, err = r.runner.Run(ctx, ownerRemove(r.configPath(), binding))
+	_, err = r.runner.Run(ctx, ownerRemove(r.configPath(), r.upgradeMarkerPath(), binding))
 	return err
 }

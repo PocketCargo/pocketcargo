@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Conflicting instance actions caused by an active instance/release task now
-  return `409 Conflict` instead of `500 Internal Server Error`.
+  return `409 Conflict` instead of `500 Internal Server Error`; internal
+  transaction failures in image release, backup queue, and instance mutation
+  handlers now return `500` instead of being mislabeled as conflicts.
 - Rootless backup agent containers now use `--restart always` and existing
   containers are updated during install or configuration sync, so the agent
   recovers after a host reboot instead of exiting during shutdown.
@@ -34,7 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release manifest, verifies the pinned tools image (pulling by digest or
   loading a verified archive), recreates the agent container, updates the
   runtime manifest and host pin, and rolls back the container and manifest on
-  failure. Concurrent host tasks and duplicate targets are rejected with 409.
+  failure. An on-host upgrade marker lets an interrupted task retry resume the
+  recorded target safely, and the pin is only copied into the caller after the
+  database transaction commits. Concurrent host tasks, duplicate targets, and
+  `sync-agent` during an upgrade are rejected with 409.
 - Master-key rotation with `POCKETCARGO_MASTER_KEY_PREVIOUS` now re-encrypts
   matching stored settings, host SSH secrets, secret environment values and
   instance origin TLS keys with the active key during startup.

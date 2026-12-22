@@ -1006,7 +1006,7 @@ func handlePublishVersion(
 	}
 	response, err := commitContentRelease(ctx, app, instance, version.Id, false)
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	common.WriteJSON(w, http.StatusOK, response)
@@ -1076,7 +1076,7 @@ func handleRollbackVersion(
 	}
 	response, err := commitContentRelease(ctx, app, instance, target.Id, true)
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	common.WriteJSON(w, http.StatusOK, response)

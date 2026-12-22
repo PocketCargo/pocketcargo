@@ -195,6 +195,8 @@ func SyncHostConfig(ctx context.Context, host *domain.Host, cfg corecfg.BackupRu
 	if enabled, reason := RuntimeEnabled(cfg); !enabled {
 		return fmt.Errorf("%w: %s", ErrAgentRuntimeDisabled, reason)
 	}
+	unlock := lockHostAgent(host.ID)
+	defer unlock()
 	if host.RuntimeProfile != nil {
 		r, err := newContainerRuntime(host)
 		if err != nil {

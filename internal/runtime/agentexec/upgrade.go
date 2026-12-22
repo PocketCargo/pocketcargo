@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	corecfg "github.com/pocketcargo/pocketcargo/internal/config"
@@ -19,7 +20,15 @@ import (
 const (
 	toolsImageTransferTimeout = 20 * time.Minute
 	upgradeRollbackTimeout    = 3 * time.Minute
+	upgradeMarkerName         = "upgrade-state.json"
 )
+
+type upgradeMarker struct {
+	Version            int    `json:"version"`
+	HostID             string `json:"host_id"`
+	PreviousToolsImage string `json:"previous_tools_image"`
+	TargetToolsImage   string `json:"target_tools_image"`
+}
 
 // UpgradeHostAgentOptions describes one explicit host runtime/agent upgrade.
 // TargetToolsImage is always an immutable sha256-pinned reference. When the
@@ -33,9 +42,27 @@ type UpgradeHostAgentOptions struct {
 	Activate func(*domain.HostRuntimeProfile) error
 }
 
+var hostAgentLocks sync.Map
+
+// lockHostAgent serializes config syncs and runtime upgrades for the same host
+// within this controller process. The HTTP/task busy checks cover queued work;
+// this closes the small race with a synchronous sync-agent request.
+func lockHostAgent(hostID string) func() {
+	if strings.TrimSpace(hostID) == "" {
+		hostID = "default"
+	}
+	value, _ := hostAgentLocks.LoadOrStore(hostID, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 type hostAgentUpgradeOps interface {
 	VerifyCurrent(context.Context) error
 	EnsureToolsImage(context.Context, string, string) error
+	ReadUpgradeMarker(context.Context) (*upgradeMarker, error)
+	WriteUpgradeMarker(context.Context, *upgradeMarker) error
+	RemoveUpgradeMarker(context.Context) error
 	Install(context.Context, *domain.Host, corecfg.BackupRuntimeConfig) error
 	WriteRuntimeManifest(context.Context, *domain.HostRuntimeProfile) error
 }
@@ -54,17 +81,35 @@ func VerifyHostAgent(ctx context.Context, host *domain.Host) error {
 }
 
 // UpgradeHostAgent switches a rootless host to a new tools image. The existing
-// agent must be healthy first. A failure while recreating the container or
-// persisting state restores the previous manifest and container.
+// agent must be healthy before the first mutation. A persisted on-host upgrade
+// marker allows a retry after controller interruption to resume the same target
+// even if the previous container is stopped or already replaced. A failure while
+// recreating the container or persisting state restores the previous manifest
+// and container.
 func UpgradeHostAgent(ctx context.Context, host *domain.Host, cfg corecfg.BackupRuntimeConfig, opts UpgradeHostAgentOptions) error {
 	if host == nil || host.RuntimeProfile == nil {
 		return errors.New("host has no rootless runtime profile")
 	}
+	unlock := lockHostAgent(host.ID)
+	defer unlock()
 	r, err := newContainerRuntime(host)
 	if err != nil {
 		return err
 	}
 	return upgradeHostAgent(ctx, host, cfg, opts, &containerUpgradeOps{runtime: r})
+}
+
+// ClearHostAgentUpgradeMarker removes a leftover upgrade marker after an
+// idempotently completed retry. It is safe when no marker exists.
+func ClearHostAgentUpgradeMarker(ctx context.Context, host *domain.Host) error {
+	if host == nil || host.RuntimeProfile == nil {
+		return nil
+	}
+	r, err := newContainerRuntime(host)
+	if err != nil {
+		return err
+	}
+	return r.removeUpgradeMarker(ctx)
 }
 
 func upgradeHostAgent(
@@ -87,11 +132,36 @@ func upgradeHostAgent(
 	if enabled, reason := RuntimeEnabled(cfg); !enabled {
 		return fmt.Errorf("%w: %s", ErrAgentRuntimeDisabled, reason)
 	}
-	if err := ops.VerifyCurrent(ctx); err != nil {
-		return fmt.Errorf("existing backup agent is not healthy: %w", err)
+
+	marker, err := ops.ReadUpgradeMarker(ctx)
+	if err != nil {
+		return fmt.Errorf("read agent upgrade state: %w", err)
+	}
+	resuming := marker != nil
+	if marker != nil {
+		if marker.Version != 1 || marker.HostID != host.ID ||
+			marker.PreviousToolsImage != oldProfile.ToolsImage ||
+			marker.TargetToolsImage != opts.TargetToolsImage {
+			return errors.New("host has an incompatible interrupted backup-agent upgrade; inspect the host before retrying")
+		}
+	}
+	if !resuming {
+		if err := ops.VerifyCurrent(ctx); err != nil {
+			return fmt.Errorf("existing backup agent is not healthy: %w", err)
+		}
 	}
 	if err := ops.EnsureToolsImage(ctx, opts.TargetToolsImage, opts.ToolsArchivePath); err != nil {
 		return err
+	}
+	if !resuming {
+		if err := ops.WriteUpgradeMarker(ctx, &upgradeMarker{
+			Version:            1,
+			HostID:             host.ID,
+			PreviousToolsImage: oldProfile.ToolsImage,
+			TargetToolsImage:   opts.TargetToolsImage,
+		}); err != nil {
+			return fmt.Errorf("write agent upgrade state: %w", err)
+		}
 	}
 
 	targetProfile := oldProfile
@@ -102,6 +172,11 @@ func upgradeHostAgent(
 	rollback := func(cause error) error {
 		if rbErr := rollbackHostAgent(ops, host, cfg, &oldProfile); rbErr != nil {
 			return fmt.Errorf("%v; rollback failed: %w", cause, rbErr)
+		}
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), upgradeRollbackTimeout)
+		defer cancel()
+		if rmErr := ops.RemoveUpgradeMarker(rollbackCtx); rmErr != nil {
+			return fmt.Errorf("%v; restored previous backup agent; clear upgrade state: %w", cause, rmErr)
 		}
 		return fmt.Errorf("%v; restored previous backup agent", cause)
 	}
@@ -117,17 +192,23 @@ func upgradeHostAgent(
 			return rollback(fmt.Errorf("persist runtime pin: %w", err))
 		}
 	}
+	if err := ops.RemoveUpgradeMarker(ctx); err != nil {
+		return fmt.Errorf("upgrade completed but failed to clear agent upgrade state: %w", err)
+	}
 	return nil
 }
 
 func rollbackHostAgent(ops hostAgentUpgradeOps, host *domain.Host, cfg corecfg.BackupRuntimeConfig, oldProfile *domain.HostRuntimeProfile) error {
 	ctx, cancel := context.WithTimeout(context.Background(), upgradeRollbackTimeout)
 	defer cancel()
+	rollbackHost := *host
+	rollbackProfile := *oldProfile
+	rollbackHost.RuntimeProfile = &rollbackProfile
 	var errs []error
-	if err := ops.Install(ctx, host, cfg); err != nil {
+	if err := ops.Install(ctx, &rollbackHost, cfg); err != nil {
 		errs = append(errs, fmt.Errorf("restore previous agent container: %w", err))
 	}
-	if err := ops.WriteRuntimeManifest(ctx, oldProfile); err != nil {
+	if err := ops.WriteRuntimeManifest(ctx, &rollbackProfile); err != nil {
 		errs = append(errs, fmt.Errorf("restore runtime manifest: %w", err))
 	}
 	return errors.Join(errs...)
@@ -164,6 +245,66 @@ func (o *containerUpgradeOps) WriteRuntimeManifest(ctx context.Context, profile 
 
 func (o *containerUpgradeOps) EnsureToolsImage(ctx context.Context, reference, archivePath string) error {
 	return ensureContainerToolsImage(ctx, o.runtime, reference, archivePath)
+}
+
+func (o *containerUpgradeOps) ReadUpgradeMarker(ctx context.Context) (*upgradeMarker, error) {
+	return o.runtime.readUpgradeMarker(ctx)
+}
+
+func (o *containerUpgradeOps) WriteUpgradeMarker(ctx context.Context, marker *upgradeMarker) error {
+	return o.runtime.writeUpgradeMarker(ctx, marker)
+}
+
+func (o *containerUpgradeOps) RemoveUpgradeMarker(ctx context.Context) error {
+	return o.runtime.removeUpgradeMarker(ctx)
+}
+
+func (r *containerRuntime) upgradeMarkerPath() string {
+	return path.Join(r.profile.ConfigRoot, upgradeMarkerName)
+}
+
+func (r *containerRuntime) readUpgradeMarker(ctx context.Context) (*upgradeMarker, error) {
+	result, err := r.runner.Run(ctx, hostruntime.Command{
+		Program: "/bin/sh",
+		Args: []string{"-c", `set -eu
+if test -L "$1"; then printf 'invalid'; exit 0; fi
+if test -e "$1"; then cat "$1"; else printf 'absent'; fi`, "pc-agent-upgrade-state", r.upgradeMarkerPath()},
+	})
+	if err != nil {
+		return nil, errors.New("read agent upgrade state failed")
+	}
+	output := strings.TrimSpace(string(result.Stdout))
+	if output == "absent" {
+		return nil, nil
+	}
+	if output == "invalid" {
+		return nil, errors.New("agent upgrade state must not be a symlink")
+	}
+	var marker upgradeMarker
+	decoder := json.NewDecoder(strings.NewReader(output))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&marker); err != nil || marker.Version != 1 || marker.HostID == "" || marker.PreviousToolsImage == "" || marker.TargetToolsImage == "" {
+		return nil, errors.New("invalid agent upgrade state")
+	}
+	return &marker, nil
+}
+
+func (r *containerRuntime) writeUpgradeMarker(ctx context.Context, marker *upgradeMarker) error {
+	if marker == nil || marker.Version != 1 || marker.HostID == "" || marker.PreviousToolsImage == "" || marker.TargetToolsImage == "" {
+		return errors.New("invalid agent upgrade state")
+	}
+	payload, err := json.MarshalIndent(marker, "", "  ")
+	if err != nil {
+		return err
+	}
+	return r.writeConfig(ctx, r.upgradeMarkerPath(), append(payload, '\n'))
+}
+
+func (r *containerRuntime) removeUpgradeMarker(ctx context.Context) error {
+	if _, err := r.runner.Run(ctx, ownerRemove(r.upgradeMarkerPath())); err != nil {
+		return errors.New("remove agent upgrade state failed")
+	}
+	return nil
 }
 
 func ensureContainerToolsImage(ctx context.Context, r *containerRuntime, reference, archivePath string) error {

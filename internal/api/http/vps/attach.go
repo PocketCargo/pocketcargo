@@ -90,6 +90,16 @@ func attachHost(req attachRequest, userID string, localEnabled, requireFingerpri
 	return host, tools, nil
 }
 
+func providerToolsImageAllowed(host *domain.Host, tools string) bool {
+	if host == nil || host.SetupMode != domain.HostSetupProviderRootless || tools == "" {
+		return true
+	}
+	if host.ProviderBootstrap != nil && tools == host.ProviderBootstrap.ToolsImage {
+		return true
+	}
+	return host.RuntimeProfile != nil && tools == host.RuntimeProfile.ToolsImage
+}
+
 func handleAttachDoctor(ctx context.Context, w http.ResponseWriter, r *http.Request, opts RegisterOptions) {
 	userID, ok := common.RequireAuthUserID(w, r)
 	if !ok {
@@ -146,11 +156,9 @@ func handleAttachVPS(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return
 	}
 	var group *domain.Group
-	if host.SetupMode == domain.HostSetupProviderRootless && tools != "" {
-		if host.ProviderBootstrap == nil || tools != host.ProviderBootstrap.ToolsImage {
-			common.WriteJSON(w, 400, map[string]string{"error": "provider tools image is pinned by its bootstrap manifest"})
-			return
-		}
+	if !providerToolsImageAllowed(host, tools) {
+		common.WriteJSON(w, 400, map[string]string{"error": "provider tools image is pinned by its bootstrap manifest"})
+		return
 	}
 	var task *domain.Task
 	err = services.App.RunInTransaction(func(tx pbcore.App) error {
@@ -223,7 +231,7 @@ func handleRetryAttachment(ctx context.Context, w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	if host.SetupMode == domain.HostSetupProviderRootless && tools != "" && (host.ProviderBootstrap == nil || tools != host.ProviderBootstrap.ToolsImage) {
+	if !providerToolsImageAllowed(host, tools) {
 		common.WriteJSON(w, 400, map[string]string{"error": "provider tools image is pinned by its bootstrap manifest"})
 		return
 	}

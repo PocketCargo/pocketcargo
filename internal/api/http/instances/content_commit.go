@@ -2,7 +2,6 @@ package instancesapi
 
 import (
 	"context"
-	"errors"
 
 	pbcore "github.com/pocketbase/pocketbase/core"
 	"github.com/pocketcargo/pocketcargo/internal/domain"
@@ -38,7 +37,7 @@ func commitContentRelease(ctx context.Context, app pbcore.App, observed *domain.
 			expected = "archived"
 		}
 		if version.GetString("instance") != instance.ID || version.GetString("status") != expected || imageChanges(instance, version) || (rollback && version.GetBool("recovery_ready")) {
-			return errors.New("release changed; refresh before retrying")
+			return newInstanceConflictError("release changed; refresh before retrying")
 		}
 		previous := instance.CurrentVersionID
 		if active, err := findLatestVersionByStatus(ctx, tx, instance.ID, "active"); err != nil {
@@ -67,7 +66,7 @@ func commitContentRelease(ctx context.Context, app pbcore.App, observed *domain.
 					return err
 				}
 				if row.GetString("instance") != instance.ID {
-					return errors.New("release data belongs to another instance")
+					return newInstanceConflictError("release data belongs to another instance")
 				}
 				if err = flipResourceToActive(ctx, tx, collection, instance.ID, id); err != nil {
 					return err

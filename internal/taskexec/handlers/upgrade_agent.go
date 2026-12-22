@@ -102,7 +102,11 @@ func (h UpgradeAgentHandler) Handle(ctx context.Context, task *domain.Task) erro
 	}
 	if host.RuntimeProfile.ToolsImage == target {
 		// A prior attempt may have completed the switch before its task row was
-		// saved. Treat an already-running target agent as idempotent success.
+		// saved or before the on-host upgrade marker was removed. Clear a stale
+		// marker before checking health so it cannot block a later upgrade.
+		if err := agentexec.ClearHostAgentUpgradeMarker(ctx, host); err != nil {
+			return err
+		}
 		return agentexec.VerifyHostAgent(ctx, host)
 	}
 	archivePath := ""
@@ -125,6 +129,7 @@ func (h UpgradeAgentHandler) Handle(ctx context.Context, task *domain.Task) erro
 			if profile == nil || profile.ToolsImage != target {
 				return errors.New("upgrade activation profile does not match the target tools image")
 			}
+			var activated *domain.Host
 			activate := func(scoped service.Services) error {
 				fresh, err := scoped.Hosts.GetHost(ctx, host.ID)
 				if err != nil {
@@ -146,12 +151,27 @@ func (h UpgradeAgentHandler) Handle(ctx context.Context, task *domain.Task) erro
 				if err := scoped.Hosts.SaveHost(ctx, fresh); err != nil {
 					return err
 				}
-				*host = *fresh
+				activated = fresh
 				return nil
 			}
-			return h.services.App.RunInTransaction(func(tx pbcore.App) error {
+			if err := h.services.App.RunInTransaction(func(tx pbcore.App) error {
 				return activate(service.NewServices(pbstore.NewRepositories(tx), tx))
-			})
+			}); err != nil {
+				// PocketBase joins after-commit callback errors into the
+				// transaction result, so confirm whether the pin actually
+				// committed before treating the activation as failed.
+				fresh, loadErr := h.services.Hosts.GetHost(ctx, host.ID)
+				if loadErr != nil || fresh.RuntimeProfile == nil || fresh.RuntimeProfile.ToolsImage != target {
+					return err
+				}
+				activated = fresh
+			}
+			// Update the caller only after the transaction has committed so
+			// rollback always retains the previous profile on commit/hook errors.
+			if activated != nil {
+				*host = *activated
+			}
+			return nil
 		},
 	})
 }

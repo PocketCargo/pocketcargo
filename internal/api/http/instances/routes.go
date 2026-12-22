@@ -1381,7 +1381,7 @@ func handleSetBackupModeAction(
 		return nil
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1438,7 +1438,7 @@ func handleSetCORSAction(
 	if err := commitInstanceMutation(ctx, services, &observed, func(scoped service.Services) error {
 		return scoped.Instances.SaveInstance(ctx, instance)
 	}); err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1913,7 +1913,7 @@ func handleUpdateInstance(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if err := commitInstanceMutation(ctx, services, &observed, func(scoped service.Services) error {
 		return scoped.Instances.SaveInstance(ctx, instance)
 	}); err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	if oldDomainManaged && oldDomain != "" && oldDomain != instance.Domain {

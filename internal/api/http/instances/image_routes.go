@@ -2,6 +2,7 @@ package instancesapi
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -45,6 +46,9 @@ func handleStageImage(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	err = app.RunInTransaction(func(tx pbcore.App) error {
 		instance, err := tx.FindRecordById("instances", instanceID)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return newInstanceConflictError("instance changed; refresh before retrying")
+			}
 			return err
 		}
 		if instance.GetString("status") == "migrating" {
@@ -102,7 +106,7 @@ func handleStageImage(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		// installation default may select an explicitly named PocketBase build.
 		currentName := instance.GetString("image_name")
 		if currentName != "" && currentName != "PocketBase (default)" && image.Name != currentName {
-			return errors.New("choose a version of the same application as this instance")
+			return newInstanceConflictError("choose a version of the same application as this instance")
 		}
 		draft.Set("image", image.Image)
 		draft.Set("image_name", image.Name)
@@ -114,7 +118,7 @@ func handleStageImage(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return tx.Save(draft)
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	view, err := buildVersionView(ctx, app, draft)
@@ -186,7 +190,7 @@ func handleRetryRelease(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return err
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	common.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true, "task_id": task.ID})
@@ -222,6 +226,9 @@ func queueImageRelease(ctx context.Context, w http.ResponseWriter, app pbcore.Ap
 		}
 		version, err := tx.FindRecordById(instanceVersionsCollection, target.Id)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return newInstanceConflictError("release not found")
+			}
 			return err
 		}
 		expected := "draft"
@@ -229,7 +236,7 @@ func queueImageRelease(ctx context.Context, w http.ResponseWriter, app pbcore.Ap
 			expected = "archived"
 		}
 		if version.GetString("status") != expected {
-			return errors.New("release state changed; refresh before retrying")
+			return newInstanceConflictError("release state changed; refresh before retrying")
 		}
 		if !rollback {
 			for _, collection := range []string{dbGenerationsCollection, storageSnapshotsCollection} {
@@ -238,7 +245,7 @@ func queueImageRelease(ctx context.Context, w http.ResponseWriter, app pbcore.Ap
 					return err
 				}
 				if len(rows) > 0 {
-					return errors.New("publish uploaded database/storage drafts with the current image before upgrading the image")
+					return newInstanceConflictError("publish uploaded database/storage drafts with the current image before upgrading the image")
 				}
 			}
 		}
@@ -246,7 +253,7 @@ func queueImageRelease(ctx context.Context, w http.ResponseWriter, app pbcore.Ap
 		return err
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 	common.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true, "instance_id": instance.ID, "version_id": target.Id, "version_no": target.GetInt("version_no"), "status": "queued", "runtime_action": "image_release_queued", "task_id": task.ID})

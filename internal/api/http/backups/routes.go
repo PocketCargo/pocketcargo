@@ -19,6 +19,11 @@ import (
 
 const backupsCollectionPath = "/api/instance-backups"
 
+var (
+	errBackupInstanceChanged = errors.New("instance changed; refresh before retrying")
+	errBackupInstanceBusy    = errors.New("wait for the current instance task to finish")
+)
+
 type resolver func() (service.Services, error)
 
 type createBackupRequest struct {
@@ -210,18 +215,22 @@ func handleCreateBackup(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return err
 		}
 		if fresh.GroupID != instance.GroupID || fresh.Status != instance.Status || fresh.RetentionState == domain.RetentionStateDeleted || fresh.Status == domain.InstanceStatusDeleted || fresh.Status == domain.InstanceStatusMigrating {
-			return errors.New("instance changed; refresh before retrying")
+			return errBackupInstanceChanged
 		}
 		busy, err := service.InstanceOperationBusy(tx, fresh.ID)
 		if err != nil {
 			return err
 		}
 		if busy {
-			return errors.New("wait for the current instance task to finish")
+			return errBackupInstanceBusy
 		}
 		return scoped.Tasks.SaveTask(ctx, task)
 	}); err != nil {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		if errors.Is(err, errBackupInstanceChanged) || errors.Is(err, errBackupInstanceBusy) {
+			common.WriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 

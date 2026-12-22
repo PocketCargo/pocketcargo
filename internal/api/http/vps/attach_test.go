@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketcargo/pocketcargo/internal/domain"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -54,5 +55,31 @@ func TestAttachHostRejectsUnsafeInputs(t *testing.T) {
 	local.SSHKey = valid.SSHKey
 	if _, _, err = attachHost(local, "owner", true, true); err == nil {
 		t.Fatal("accepted local SSH credentials")
+	}
+}
+
+func TestProviderToolsImageAllowedAcceptsActiveRuntimePin(t *testing.T) {
+	oldImage := "sha256:" + strings.Repeat("a", 64)
+	currentImage := "sha256:" + strings.Repeat("b", 64)
+	otherImage := "sha256:" + strings.Repeat("c", 64)
+	host := &domain.Host{
+		SetupMode:         domain.HostSetupProviderRootless,
+		ProviderBootstrap: &domain.ProviderBootstrapSpec{ToolsImage: oldImage},
+		RuntimeProfile:    &domain.HostRuntimeProfile{ToolsImage: currentImage},
+	}
+	if !providerToolsImageAllowed(host, oldImage) {
+		t.Fatal("frozen bootstrap pin should remain valid before an upgrade")
+	}
+	if !providerToolsImageAllowed(host, currentImage) {
+		t.Fatal("active upgraded runtime pin should be accepted")
+	}
+	if providerToolsImageAllowed(host, otherImage) {
+		t.Fatal("unrelated tools image should be rejected")
+	}
+	if !providerToolsImageAllowed(host, "") {
+		t.Fatal("empty tools image means use the saved runtime pin and is unrestricted")
+	}
+	if !providerToolsImageAllowed(&domain.Host{SetupMode: domain.HostSetupAttach}, otherImage) {
+		t.Fatal("non-provider hosts are not restricted by the provider snapshot")
 	}
 }

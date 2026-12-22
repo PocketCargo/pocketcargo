@@ -22,10 +22,22 @@ var (
 	errInstanceReleaseBusy = errors.New("wait for the current release task to finish")
 )
 
+type instanceConflictError struct{ message string }
+
+func (e instanceConflictError) Error() string { return e.message }
+
+func newInstanceConflictError(message string) error {
+	return instanceConflictError{message: message}
+}
+
 func isInstanceConflict(err error) bool {
-	return errors.Is(err, errInstanceChanged) ||
+	if errors.Is(err, errInstanceChanged) ||
 		errors.Is(err, errInstanceTaskBusy) ||
-		errors.Is(err, errInstanceReleaseBusy)
+		errors.Is(err, errInstanceReleaseBusy) {
+		return true
+	}
+	var conflict instanceConflictError
+	return errors.As(err, &conflict)
 }
 
 func writeInstanceQueueError(w http.ResponseWriter, err error) {

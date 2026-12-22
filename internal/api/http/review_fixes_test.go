@@ -85,7 +85,7 @@ func TestContentPublishRollsBackWhenTaskCannotBeQueued(t *testing.T) {
 		}
 		return e.Next()
 	})
-	doJSONAuth(t, http.MethodPost, base+"/api/instances/"+iid+"/versions/"+vid+"/publish", user.Token, nil, http.StatusConflict, nil)
+	doJSONAuth(t, http.MethodPost, base+"/api/instances/"+iid+"/versions/"+vid+"/publish", user.Token, nil, http.StatusInternalServerError, nil)
 	fresh, _ := app.FindRecordById("instances", iid)
 	draft, _ := app.FindRecordById("instance_versions", vid)
 	if fresh.GetString("current_version_id") != "" || fresh.GetString("status") != "stopped" || draft.GetString("status") != "draft" {

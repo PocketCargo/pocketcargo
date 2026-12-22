@@ -299,12 +299,18 @@ upgrade requests return `409 Conflict`. Execution:
 5. Atomically updates `~/.config/pocketcargo/runtime.json` and the saved host
    `runtime_profile.tools_image` in the database.
 
-If container installation, manifest writing, or pin persistence fails, the
-controller recreates the previous agent container and restores the previous
-runtime manifest. Rootless Docker binaries and the base runtime bundle are not
-replaced by this task; they continue to come from `host init`. Use matching
-controller and agent/tools releases, and schedule the upgrade away from active
-backup windows.
+Before mutating the container, the controller writes a private
+`upgrade-state.json` marker under the host config root recording the previous
+and target pins. If the controller process is interrupted between container
+replacement and database pin persistence, a retry of the same task resumes the
+recorded target instead of failing the healthy-check against the old pin; the
+marker is cleared after success or a successful rollback. If container
+installation, manifest writing, or pin persistence fails, the controller
+recreates the previous agent container and restores the previous runtime
+manifest. Rootless Docker binaries and the base runtime bundle are not replaced
+by this task; they continue to come from `host init`. `sync-agent` is rejected
+while an upgrade task is pending or running. Use matching controller and
+agent/tools releases, and schedule the upgrade away from active backup windows.
 
 ## Task observability
 
