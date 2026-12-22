@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rootless backup agent containers now use `--restart always` and existing
+  containers are updated during install or configuration sync, so the agent
+  recovers after a host reboot instead of exiting during shutdown.
+
+
 ### Added
 
 - Master-key rotation with `POCKETCARGO_MASTER_KEY_PREVIOUS` now re-encrypts

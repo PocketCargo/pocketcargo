@@ -45,6 +45,10 @@ func TestRootlessAgentConfigLifecycle(t *testing.T) {
 	if err = Install(ctx, host, cfg); err != nil {
 		t.Fatal(err)
 	}
+	policy, err := runtime.runner.Docker(ctx, "inspect", "--format", "{{.HostConfig.RestartPolicy.Name}}", runtime.name)
+	if err != nil || strings.TrimSpace(string(policy.Stdout)) != "always" {
+		t.Fatalf("rootless agent restart policy = %q, err=%v", strings.TrimSpace(string(policy.Stdout)), err)
+	}
 	rotated := cfg
 	rotated.HMACSecret = "fixture-only-rotated-not-a-production-key"
 	if err = SyncHostConfig(ctx, host, rotated); err != nil {

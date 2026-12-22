@@ -252,7 +252,7 @@ func installContainer(ctx context.Context, host *domain.Host, cfg corecfg.Backup
 		}
 	}
 	if !exists {
-		args := []string{"run", "-d", "--name", r.name, "--restart", "unless-stopped", "--label", "pc.runtime=rootless-agent", "--label", "pc.host_id=" + host.ID, "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m"}
+		args := []string{"run", "-d", "--name", r.name, "--restart", "always", "--label", "pc.runtime=rootless-agent", "--label", "pc.host_id=" + host.ID, "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m"}
 		for _, root := range []string{r.profile.InstanceRoot, r.profile.ConfigRoot, r.profile.StateRoot} {
 			spec := "type=bind,src=" + root + ",dst=" + root
 			if root == r.profile.ConfigRoot {
@@ -265,6 +265,12 @@ func installContainer(ctx context.Context, host *domain.Host, cfg corecfg.Backup
 			return err
 		}
 	} else {
+		// The agent must recover even if it exited before dockerd during host
+		// shutdown; otherwise "unless-stopped" can leave backups disabled after
+		// reboot. Migrate existing containers from older installations too.
+		if _, err = r.runner.Docker(ctx, "update", "--restart", "always", r.name); err != nil {
+			return fmt.Errorf("ensure agent restart policy: %w", err)
+		}
 		var state struct{ Running bool }
 		_ = json.Unmarshal(info["State"], &state)
 		if !state.Running {
@@ -318,6 +324,9 @@ func syncContainerConfig(ctx context.Context, host *domain.Host, instance *domai
 	}
 	if err = r.requireAgent(ctx); err != nil {
 		return err
+	}
+	if _, err = r.runner.Docker(ctx, "update", "--restart", "always", r.name); err != nil {
+		return fmt.Errorf("ensure agent restart policy: %w", err)
 	}
 	if _, err = r.runner.Docker(ctx, "kill", "--signal", "HUP", r.name); err != nil {
 		return err
