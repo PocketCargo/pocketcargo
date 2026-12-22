@@ -5,6 +5,9 @@ PocketCargo keeps only bootstrap configuration in the environment:
 - `POCKETCARGO_ENV_FILE`
 - `POCKETCARGO_DATA_DIR`
 - `POCKETCARGO_HTTP_ADDR`
+- `POCKETCARGO_UI_DIR` (optional static UI directory for same-origin deployments)
+- `POCKETCARGO_TLS_CERT_FILE` / `POCKETCARGO_TLS_KEY_FILE` (optional custom
+  certificate pair for PocketCargo's built-in HTTPS listener)
 - `POCKETCARGO_MASTER_KEY`, `POCKETCARGO_MASTER_KEY_FILE`, or the legacy
   `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY`
 - development/deployment switches such as `POCKETCARGO_BACKUP_DRY_RUN` and
@@ -45,9 +48,11 @@ authenticated settings endpoint.
 - Ciphertexts use `enc:v2:<key-id>:<payload>`. Legacy `enc:v1:` values remain
   readable with `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` and are upgraded to
   v2 on startup when that key is present.
-- The master key must stay outside the database and its backups. Losing it makes
+- The master key must stay outside untrusted database copies. Losing it makes
   stored secrets unrecoverable. For production, prefer a `0600` key file via
-  `POCKETCARGO_MASTER_KEY_FILE` and keep an offline backup.
+  `POCKETCARGO_MASTER_KEY_FILE` and keep a protected offline backup. The
+  installer's root-only periodic backup archives `pb_data` together with
+  `/etc/pocketcargo.env`, so protect the backup archive as sensitive material.
 - Master key rotation: set the new `POCKETCARGO_MASTER_KEY` and list retired
   keys in `POCKETCARGO_MASTER_KEY_PREVIOUS` (comma separated). On startup,
   stored settings, host keys/passwords, secret environment values and origin

@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interactive control-plane installer: the thin `install.sh` release asset
+  downloads the latest matching binary/UI release with checksum verification and
+  runs `pocketcargo install`. It configures a dedicated systemd service, same-origin
+  UI serving (`POCKETCARGO_UI_DIR`), optional Caddy automation or built-in
+  HTTPS/HTTP modes, custom certificate support (`POCKETCARGO_TLS_CERT_FILE` /
+  `POCKETCARGO_TLS_KEY_FILE`), initial user creation, firewall prompts, and a
+  daily local control-plane backup timer/retention.
+- `setup-user` and `setup-superuser` accept `--password-stdin` to avoid putting
+  passwords in process arguments.
 - Task observability: `GET /api/tasks` (owner-scoped, filterable by status,
   type, instance, VPS/group and host) and `GET /api/tasks/{id}` return task
   metadata without task payloads or idempotency keys. The web UI adds a

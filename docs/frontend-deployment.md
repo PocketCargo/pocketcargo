@@ -1,7 +1,11 @@
 # Deploying the standalone UI
 
 PocketCargo ships the backend executable and UI separately. Download matching
-versions from the same release. The backend does not serve the management UI.
+versions from the same release. The backend can serve the management UI
+same-origin when `POCKETCARGO_UI_DIR` points to the extracted UI directory
+(the installer configures `/var/lib/pocketcargo/ui` and sets the runtime
+`pc-config.js` API address to empty so requests go to the same origin). The
+standalone static-hosting path below remains supported for separate domains.
 
 1. Extract `pocketcargo-ui-<version>.zip`.
 2. Edit `pc-config.js` before uploading:

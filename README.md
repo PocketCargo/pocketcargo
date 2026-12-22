@@ -222,7 +222,29 @@ Notes:
 
 ## Deployment
 
-The release pipeline targets Linux amd64. Versioned PC and agent binaries, a
+The release pipeline targets Linux amd64. On a fresh Ubuntu/Debian VPS with systemd,
+the recommended installation path is the interactive installer:
+
+```bash
+curl -fsSL https://github.com/PocketCargo/pocketcargo/releases/latest/download/install.sh | sudo bash
+```
+
+It downloads the latest release and matching UI, verifies checksums, asks for the
+HTTPS mode, domain or public URL, initial user and backup retention, then installs
+the systemd service, same-origin UI, optional Caddy configuration and daily local
+control-plane backup timer. HTTPS choices include Caddy automatic HTTPS (with
+Caddy installed and configured automatically), Caddy with a custom certificate,
+PocketCargo's built-in automatic/custom HTTPS on ports 80/443, a localhost-only
+reverse-proxy mode, and HTTP port 80 for internal/testing use. Use `--dry-run` on
+`pocketcargo install` to print the generated configuration without changing the host.
+Control-plane backups contain `pb_data` and `/etc/pocketcargo.env` and stay local by
+default; copy them off-host separately if needed.
+
+For manual or existing deployments, the following options remain available.
+The backend can serve the UI same-origin from `POCKETCARGO_UI_DIR` (the installer
+sets `/var/lib/pocketcargo/ui` and leaves `pc-config.js` API URL empty). The UI
+archive can also still be hosted separately as a static site.
+ Versioned PC and agent binaries, a
 control-plane image and `pocketcargo-tools` are built together. For a prepared
 ordinary Linux account, `pocketcargo host init` uses the binary's release manifest
 and pins its tools image digest. See [Rootless setup](docs/rootless-runtime.md),

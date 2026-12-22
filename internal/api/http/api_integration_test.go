@@ -3697,10 +3697,13 @@ func startTestApp(t *testing.T) (string, func()) {
 
 	addr := allocateTCPAddr(t)
 	cfg := appkit.Config{
-		AppName:  "pocketcargo-core-test",
-		Edition:  "core",
-		HTTPAddr: addr,
-		DataDir:  t.TempDir(),
+		AppName:     "pocketcargo-core-test",
+		Edition:     "core",
+		HTTPAddr:    addr,
+		DataDir:     t.TempDir(),
+		UIDir:       os.Getenv("POCKETCARGO_UI_DIR"),
+		TLSCertFile: os.Getenv("POCKETCARGO_TLS_CERT_FILE"),
+		TLSKeyFile:  os.Getenv("POCKETCARGO_TLS_KEY_FILE"),
 	}
 
 	builder := appkit.NewBuilder(cfg)

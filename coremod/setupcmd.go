@@ -1,9 +1,11 @@
 package coremod
 
 import (
+	"bufio"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -18,6 +20,7 @@ import (
 func NewSetupUserCommand(app core.App) *cobra.Command {
 	var email string
 	var password string
+	var passwordStdin bool
 	var name string
 
 	command := &cobra.Command{
@@ -30,10 +33,20 @@ func NewSetupUserCommand(app core.App) *cobra.Command {
 			}
 
 			email = NormalizeEmail(email)
-			password = strings.TrimSpace(password)
 			name = strings.TrimSpace(name)
+			if passwordStdin {
+				if strings.TrimSpace(password) != "" {
+					return errors.New("setup-user accepts either --password or --password-stdin, not both")
+				}
+				var err error
+				password, err = readPasswordStdin(command.InOrStdin())
+				if err != nil {
+					return fmt.Errorf("read password from stdin: %w", err)
+				}
+			}
+			password = strings.TrimSpace(password)
 			if email == "" || password == "" {
-				return errors.New("setup-user requires --email and --password")
+				return errors.New("setup-user requires --email and --password or --password-stdin")
 			}
 
 			if err := SetupCoreUserRecord(app, email, password, name); err != nil {
@@ -47,6 +60,7 @@ func NewSetupUserCommand(app core.App) *cobra.Command {
 
 	command.Flags().StringVar(&email, "email", "", "app user email")
 	command.Flags().StringVar(&password, "password", "", "app user password")
+	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read app user password from stdin")
 	command.Flags().StringVar(&name, "name", "", "app user display name")
 	return command
 }
@@ -56,6 +70,7 @@ func NewSetupUserCommand(app core.App) *cobra.Command {
 func NewSetupSuperuserCommand(app core.App) *cobra.Command {
 	var email string
 	var password string
+	var passwordStdin bool
 
 	command := &cobra.Command{
 		Use:          "setup-superuser",
@@ -67,9 +82,19 @@ func NewSetupSuperuserCommand(app core.App) *cobra.Command {
 			}
 
 			email = NormalizeEmail(email)
+			if passwordStdin {
+				if strings.TrimSpace(password) != "" {
+					return errors.New("setup-superuser accepts either --password or --password-stdin, not both")
+				}
+				var err error
+				password, err = readPasswordStdin(command.InOrStdin())
+				if err != nil {
+					return fmt.Errorf("read password from stdin: %w", err)
+				}
+			}
 			password = strings.TrimSpace(password)
 			if email == "" || password == "" {
-				return errors.New("setup-superuser requires --email and --password")
+				return errors.New("setup-superuser requires --email and --password or --password-stdin")
 			}
 
 			if err := SetupSuperuserRecord(app, email, password); err != nil {
@@ -83,7 +108,16 @@ func NewSetupSuperuserCommand(app core.App) *cobra.Command {
 
 	command.Flags().StringVar(&email, "email", "", "superuser email")
 	command.Flags().StringVar(&password, "password", "", "superuser password")
+	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read superuser password from stdin")
 	return command
+}
+
+func readPasswordStdin(reader io.Reader) (string, error) {
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
 }
 
 // SetupSuperuserRecord creates or updates the PocketBase superuser with

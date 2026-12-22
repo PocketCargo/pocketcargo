@@ -24,6 +24,9 @@ type Config struct {
 	ShutdownTimeout          time.Duration
 	TaskPayloadEncryptionKey string
 	BackupAgentHMACSecret    string
+	UIDir                    string
+	TLSCertFile              string
+	TLSKeyFile               string
 }
 
 func Load() Config {
@@ -35,6 +38,9 @@ func Load() Config {
 		ShutdownTimeout:          defaultShutdownWait,
 		TaskPayloadEncryptionKey: os.Getenv("POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"),
 		BackupAgentHMACSecret:    os.Getenv("POCKETCARGO_BACKUP_AGENT_HMAC_SECRET"),
+		UIDir:                    os.Getenv("POCKETCARGO_UI_DIR"),
+		TLSCertFile:              os.Getenv("POCKETCARGO_TLS_CERT_FILE"),
+		TLSKeyFile:               os.Getenv("POCKETCARGO_TLS_KEY_FILE"),
 	}
 }
 
@@ -53,6 +59,9 @@ func (c Config) Validate() error {
 	}
 	if !secretcodec.MasterKeyConfigured() {
 		return errors.New("POCKETCARGO_MASTER_KEY, POCKETCARGO_MASTER_KEY_FILE, or the legacy POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY is required")
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return errors.New("POCKETCARGO_TLS_CERT_FILE and POCKETCARGO_TLS_KEY_FILE must be set together")
 	}
 	return nil
 }

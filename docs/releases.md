@@ -10,7 +10,8 @@ native host management requires Linux. Other architectures are not released yet.
 | Output | Purpose |
 | --- | --- |
 | PC and agent `.tar.gz` archives | Native executables, license files and third-party notices |
-| `pocketcargo-ui-<version>.zip` | Standalone static UI, editable API address and hosting instructions |
+| `pocketcargo-ui-<version>.zip` | Static UI archive for same-origin serving by `pocketcargo install` or separate hosting |
+| `install.sh` | Interactive systemd control-plane installer entry point (pins this release and verifies checksums) |
 | `pocketcargo-linux-amd64` | Raw executable transferred during provider setup |
 | `pocketcargo-agent-linux-amd64` | Raw agent executable for legacy host installation |
 | `ghcr.io/pocketcargo/pocketcargo:<version>` | Control plane |
@@ -19,8 +20,11 @@ native host management requires Linux. Other architectures are not released yet.
 | `THIRD_PARTY_NOTICES.md` | Full third-party notices and license texts for release artifacts |
 | `checksums.txt` | Checksums for every release attachment |
 
-Deploy the UI archive on your own static host; it is independent of the backend
-binary and control-plane image. See [frontend deployment](frontend-deployment.md).
+The `install.sh` asset downloads the matching binary and UI archive, verifies
+`checksums.txt`, and runs `pocketcargo install` interactively (systemd service,
+same-origin UI, HTTPS choice, and daily local control-plane backups). The UI
+archive can also be deployed on your own static host; it remains independent of
+the backend binary and control-plane image. See [frontend deployment](frontend-deployment.md).
 
 The tools image operates on application data for backup, restore and file tasks.
 It is distinct from the application image selected from the settings catalog.

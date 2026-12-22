@@ -8,6 +8,9 @@ type Config struct {
 	HTTPAddr        string
 	DataDir         string
 	ShutdownTimeout time.Duration
+	UIDir           string
+	TLSCertFile     string
+	TLSKeyFile      string
 }
 
 func (c Config) withDefaults() Config {

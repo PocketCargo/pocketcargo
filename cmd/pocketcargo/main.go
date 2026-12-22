@@ -30,6 +30,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "install" {
+		command := newInstallCommand()
+		command.SetArgs(os.Args[2:])
+		if err := command.Execute(); err != nil {
+			fmt.Fprintln(os.Stderr, "install failed:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := loadStartupEnvFile(); err != nil {
 		slog.Error("failed to load env file", "error", err)
 		os.Exit(1)
@@ -42,6 +51,9 @@ func main() {
 		HTTPAddr:        cfg.HTTPAddr,
 		DataDir:         cfg.DataDir,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		UIDir:           cfg.UIDir,
+		TLSCertFile:     cfg.TLSCertFile,
+		TLSKeyFile:      cfg.TLSKeyFile,
 	})
 
 	if err := coremod.Install(builder); err != nil {
@@ -59,6 +71,7 @@ func main() {
 	pb.RootCmd.AddCommand(pbcmd.NewSuperuserCommand(pb))
 	pb.RootCmd.AddCommand(newPocketCargoServeCommand(pb, builder, cfg))
 	pb.RootCmd.AddCommand(newInitCommand(pb))
+	pb.RootCmd.AddCommand(newInstallCommand())
 	pb.RootCmd.AddCommand(coremod.NewSetupSuperuserCommand(pb))
 	pb.RootCmd.AddCommand(coremod.NewSetupUserCommand(pb))
 	pb.RootCmd.AddCommand(newDNSProviderCommand(pb))

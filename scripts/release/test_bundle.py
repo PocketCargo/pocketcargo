@@ -63,7 +63,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertIn("/v1.2.3/pocketcargo-linux-amd64", manifest["binary"]["url"])
             self.assertEqual(manifest["tools_image"], args.tools_image)
             lines = (root / "release/checksums.txt").read_text().splitlines()
-            self.assertEqual({line.split("  ")[1] for line in lines}, {"pocketcargo-linux-amd64", manifest_path.name})
+            self.assertEqual({line.split("  ")[1] for line in lines}, {"pocketcargo-linux-amd64", "install.sh", manifest_path.name})
+            install_script = (root / "release/install.sh").read_text()
+            self.assertIn("v1.2.3", install_script)
+            self.assertNotIn("__POCKETCARGO_INSTALL_VERSION__", install_script)
+            self.assertTrue((root / "release/install.sh").stat().st_mode & 0o111)
             args.tools_image = "ghcr.io/pocketcargo/pocketcargo-tools:latest"
             with self.assertRaises(ValueError):
                 bundle.finalize(args)

@@ -57,6 +57,9 @@ func Run(extras ...ExtraInstaller) error {
 		HTTPAddr:        cfg.HTTPAddr,
 		DataDir:         cfg.DataDir,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		UIDir:           cfg.UIDir,
+		TLSCertFile:     cfg.TLSCertFile,
+		TLSKeyFile:      cfg.TLSKeyFile,
 	})
 
 	if err := Install(builder); err != nil {

@@ -37,6 +37,9 @@ func (Module) Register(builder *appkit.Builder) error {
 	pb.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Id: "pocketcargo-core-routes",
 		Func: func(e *core.ServeEvent) error {
+			if err := applyServeExtensions(e, builder.Config()); err != nil {
+				return err
+			}
 			for _, route := range builder.Routes() {
 				route := route
 				handler := route.Handler

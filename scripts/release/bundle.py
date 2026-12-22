@@ -191,6 +191,12 @@ def finalize(args):
     elif not re.fullmatch(r"ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}", args.tools_image):
         raise ValueError("published tools reference must be an immutable GHCR repository digest")
     (output / "pocketcargo-install-linux-amd64.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    install_template = Path("scripts/install.sh").read_text()
+    if "__POCKETCARGO_INSTALL_VERSION__" not in install_template:
+        raise ValueError("install.sh template is missing its version placeholder")
+    install_script = output / "install.sh"
+    install_script.write_text(install_template.replace("__POCKETCARGO_INSTALL_VERSION__", version))
+    install_script.chmod(0o755)
     files = sorted(path for path in output.iterdir() if path.is_file() and path.name != "checksums.txt")
     (output / "checksums.txt").write_text("".join(checksum(path) + "  " + path.name + "\n" for path in files))
     print("Wrote installation manifest and complete checksums for " + version)
