@@ -76,9 +76,10 @@ selectors with manual `--docker-archive`, `--rootless-archive` or `--tools-image
 
 An existing installation reuses its saved tools pin without fetching a new release,
 and does not restart a working Docker daemon. Selecting a different tools pin is
-rejected. Agent/runtime upgrades need a separate explicit workflow; they are not
-implemented by `init`. A broken saved runtime requires repair with its original
-assets. Local image IDs require that exact image or its verified archive.
+rejected. Agent/runtime upgrades use the separate explicit
+`POST /api/vps/{id}/upgrade-agent` (or UI/CLI) workflow; they are never performed
+by `init`. A broken saved runtime requires repair with its original assets. Local
+image IDs require that exact image or its verified archive.
 
 For DigitalOcean, the controller resolves the same assets before ordering a paid
 resource. Its saved bootstrap snapshot retains hashes, local cache paths, recovery

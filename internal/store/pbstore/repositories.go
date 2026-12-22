@@ -415,6 +415,74 @@ func (r *taskRepository) ClaimPending(ctx context.Context, taskID string, worker
 	return affected == 1, nil
 }
 
+func (r *taskRepository) List(ctx context.Context, filter store.TaskFilter) ([]*domain.Task, error) {
+	if strings.TrimSpace(filter.UserID) == "" {
+		return []*domain.Task{}, nil
+	}
+	if filter.Limit <= 0 {
+		filter.Limit = 100
+	}
+	if filter.Limit > 500 {
+		filter.Limit = 500
+	}
+
+	// Tasks do not carry an owner column. Resolve ownership through their host,
+	// group or instance association so deleted resources remain visible only to
+	// the owner that still owns the parent records.
+	conditions := []string{`(
+		(tasks.host != '' AND tasks.host IN (SELECT hosts.id FROM hosts WHERE hosts.user = {:user}))
+		OR (tasks."group" != '' AND tasks."group" IN (SELECT groups.id FROM groups WHERE groups.user = {:user}))
+		OR (tasks.instance != '' AND tasks.instance IN (
+			SELECT instances.id FROM instances
+			JOIN groups ON groups.id = instances."group"
+			WHERE groups.user = {:user}
+		))
+	)`}
+	params := dbx.Params{"user": filter.UserID}
+	if filter.Status != "" {
+		conditions = append(conditions, "tasks.status = {:status}")
+		params["status"] = string(filter.Status)
+	}
+	if filter.Type != "" {
+		conditions = append(conditions, "tasks.type = {:type}")
+		params["type"] = string(filter.Type)
+	}
+	if filter.InstanceID != "" {
+		conditions = append(conditions, "tasks.instance = {:instance}")
+		params["instance"] = filter.InstanceID
+	}
+	if filter.GroupID != "" {
+		conditions = append(conditions, "tasks.\"group\" = {:group}")
+		params["group"] = filter.GroupID
+	}
+	if filter.HostID != "" {
+		conditions = append(conditions, "tasks.host = {:host}")
+		params["host"] = filter.HostID
+	}
+
+	records := []*core.Record{}
+	query := r.app.RecordQuery("tasks").
+		AndWhere(dbx.NewExp(strings.Join(conditions, " AND "), params)).
+		OrderBy("tasks.created DESC").
+		Limit(int64(filter.Limit))
+	if ctx != nil {
+		query.WithContext(ctx)
+	}
+	if err := query.All(&records); err != nil {
+		return nil, err
+	}
+
+	out := make([]*domain.Task, 0, len(records))
+	for _, record := range records {
+		task, err := taskFromRecord(record)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, task)
+	}
+	return out, nil
+}
+
 func (r *taskRepository) ListPendingDue(ctx context.Context, limit int) ([]*domain.Task, error) {
 	if limit <= 0 {
 		limit = 20

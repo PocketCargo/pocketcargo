@@ -203,9 +203,10 @@ The initializer verifies archive SHA256 values, installs Rootless Docker when
 needed, and pulls the manifest's immutable tools digest (or loads its verified
 preview archive). It uses a private content-addressed cache. An existing saved
 runtime keeps its tools pin and reuses Docker on repeated `init`, even after the
-PC binary changes; a different tools pin is rejected. This command is not an
-agent upgrade mechanism. A broken existing installation requires explicit repair.
-No `latest` fallback or registry credential forwarding is provided.
+PC binary changes; a different tools pin is rejected. Repeating `host init` is
+not an agent upgrade mechanism; use the explicit upgrade workflow below. A
+broken existing installation requires explicit repair. No `latest` fallback or
+registry credential forwarding is provided.
 
 For offline installation, the original explicit-bundle path remains available.
 Supply Docker static and rootless extras archives with independently verified
@@ -252,7 +253,10 @@ control-plane process account to already have a prepared Rootless runtime.
 
 The API routes are `POST /api/vps/bootstrap` (fresh server),
 `POST /api/vps/attach/doctor` (read-only), `POST /api/vps/attach`,
-`POST /api/vps/{id}/retry-attach`, and `GET /api/vps/{id}/credentials`.
+`POST /api/vps/{id}/retry-attach`, `POST /api/vps/{id}/sync-agent`,
+`POST /api/vps/{id}/upgrade-agent`, and `GET /api/vps/{id}/credentials`.
+Legacy non-provider `POST /api/vps` creation was removed; that route now
+requires a cloud provider (currently DigitalOcean).
 
 Attach discovers the runtime through the explicit owner socket and optional local
 manifest, saves the profile, and installs the container agent. It marks the host
@@ -267,6 +271,51 @@ Detaching requires no live instances and removes this host's agent/configuration
 secrets; it preserves Docker, the owner account, manifest, application data and
 recovery state. Existing legacy records remain legacy through migration v20;
 there is no automatic Rootless conversion.
+
+## Explicit agent/runtime tools upgrade
+
+Upgrading a host is an explicit, opt-in task rather than an automatic effect of
+changing the controller binary or running `host init`. The VPS detail page
+**Upgrade agent** button, `pccli vps upgrade-agent <vpsId> [--release <version>]`,
+and `POST /api/vps/{id}/upgrade-agent` queue an `upgrade_agent` task. The
+request body may contain an optional semantic `release`; otherwise the
+controller resolves its configured/current release manifest. The UI never asks
+for an editable tools digest; `GET /api/vps/{id}` exposes
+`runtime_tools_image` read-only.
+
+The task is allowed only for a running rootless VPS with a pinned tools image
+and no other pending/running host or group tasks; duplicate or concurrent
+upgrade requests return `409 Conflict`. Execution:
+
+1. Resolves the release manifest again and verifies its `tools_image` still
+   matches the digest recorded when the task was queued.
+2. Verifies the existing backup agent is healthy and running the recorded pin.
+3. Ensures the target immutable image is available in the host's rootless
+   Docker daemon by pulling a registry digest or streaming a verified release
+   tools archive to `docker load`.
+4. Recreates the agent container with the target image while preserving its
+   mounted instance/config/state directories and `--restart always` policy,
+   then waits for the agent's configuration acknowledgement.
+5. Atomically updates `~/.config/pocketcargo/runtime.json` and the saved host
+   `runtime_profile.tools_image` in the database.
+
+If container installation, manifest writing, or pin persistence fails, the
+controller recreates the previous agent container and restores the previous
+runtime manifest. Rootless Docker binaries and the base runtime bundle are not
+replaced by this task; they continue to come from `host init`. Use matching
+controller and agent/tools releases, and schedule the upgrade away from active
+backup windows.
+
+## Task observability
+
+`GET /api/tasks` lists the authenticated owner's tasks (optionally filtered by
+`status`, `type`, `instance_id`, `group_id`/`vps_id`, `host_id`, and `limit`)
+and `GET /api/tasks/{id}` returns one task. Responses include timing, retry and
+error metadata while deliberately omitting task payloads, worker IDs, and
+idempotency keys. The web UI exposes this under **Tasks**, and
+`pccli tasks list|get` mirrors the API. Task actions that collide with an
+already active instance task, release task, or stale instance snapshot now
+return `409 Conflict` instead of a generic server error.
 
 ## Requested backups and matching agent versions
 
@@ -290,7 +339,7 @@ Use matching controller and agent/tools releases. Development agents that predat
 the `-backup-id`, `-backup-task-id` and `-backup-type` options must be updated before
 using controller-triggered backups with this protocol. An old agent rejects these
 options; the controller does not fall back to matching the newest daily backup.
-Existing runtime tools pins are not upgraded automatically by this change. This
-is not an agent/runtime upgrade workflow; unpublished development hosts may need
-reinitialization with matching assets. Existing unassociated backup records are
-not automatically reclassified.
+Existing runtime tools pins are not upgraded automatically; use the explicit
+agent/runtime upgrade workflow above before relying on a protocol that requires
+matching controller and agent versions. Existing unassociated backup records
+are not automatically reclassified.

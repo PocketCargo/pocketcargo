@@ -20,14 +20,14 @@ func commitContentRelease(ctx context.Context, app pbcore.App, observed *domain.
 			return err
 		}
 		if instance.Status == domain.InstanceStatusMigrating || instance.RetentionState == domain.RetentionStateDeleted || instance.CurrentVersionID != observed.CurrentVersionID || instance.CurrentGeneration != observed.CurrentGeneration || instance.CurrentStorageSnapshot != observed.CurrentStorageSnapshot || instance.GroupID != observed.GroupID || instance.Status != observed.Status {
-			return errors.New("instance changed; refresh before retrying")
+			return errInstanceChanged
 		}
 		busy, err := imageReleaseBusy(tx, instance.ID)
 		if err != nil {
 			return err
 		}
 		if busy {
-			return errors.New("wait for the current instance task to finish")
+			return errInstanceTaskBusy
 		}
 		version, err := tx.FindRecordById(instanceVersionsCollection, versionID)
 		if err != nil {

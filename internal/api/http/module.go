@@ -13,6 +13,7 @@ import (
 	imagesapi "github.com/pocketcargo/pocketcargo/internal/api/http/images"
 	instancesapi "github.com/pocketcargo/pocketcargo/internal/api/http/instances"
 	settingsapi "github.com/pocketcargo/pocketcargo/internal/api/http/settings"
+	tasksapi "github.com/pocketcargo/pocketcargo/internal/api/http/tasks"
 	vpsapi "github.com/pocketcargo/pocketcargo/internal/api/http/vps"
 	"github.com/pocketcargo/pocketcargo/internal/pbapp"
 	"github.com/pocketcargo/pocketcargo/internal/service"
@@ -54,6 +55,7 @@ func (Module) Register(builder *appkit.Builder) error {
 	backupsapi.Register(builder, resolve)
 	imagesapi.Register(builder, func() pbcore.App { return runtime.App })
 	settingsapi.Register(builder, func() pbcore.App { return runtime.App })
+	tasksapi.Register(builder, resolve)
 	cliauthapi.Register(builder, func() pbcore.App {
 		return runtime.App
 	})

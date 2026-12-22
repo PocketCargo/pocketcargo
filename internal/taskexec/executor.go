@@ -61,6 +61,7 @@ func NewExecutor(
 			handlers.NewDestroyGroupHandler(services, destroyHooks),
 			handlers.NewPublishVersionHandler(services),
 			handlers.NewPruneOldVersionsHandler(services),
+			handlers.NewUpgradeAgentHandler(services),
 		),
 	}
 }

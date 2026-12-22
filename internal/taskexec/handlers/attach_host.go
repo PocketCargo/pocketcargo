@@ -41,6 +41,11 @@ func (h ProvisionHostHandler) attachRootless(ctx context.Context, task *domain.T
 			return errors.New("provider bootstrap snapshot missing")
 		}
 		tools = host.ProviderBootstrap.ToolsImage
+		// An explicitly upgraded host keeps its newer pin; the bootstrap
+		// snapshot remains a frozen record for initial provisioning.
+		if host.RuntimeProfile != nil && host.RuntimeProfile.ToolsImage != "" {
+			tools = host.RuntimeProfile.ToolsImage
+		}
 	}
 	report, err := hostsetup.Probe(ctx, host, tools)
 	if err != nil {

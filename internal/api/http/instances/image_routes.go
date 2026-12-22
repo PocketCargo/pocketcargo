@@ -48,7 +48,7 @@ func handleStageImage(ctx context.Context, w http.ResponseWriter, r *http.Reques
 			return err
 		}
 		if instance.GetString("status") == "migrating" {
-			return errors.New("wait for the current instance task to finish")
+			return errInstanceTaskBusy
 		}
 		if request.UseCurrent {
 			image = imagecatalog.Entry{Name: instance.GetString("image_name"), Version: instance.GetString("image_version"), Image: instance.GetString("image")}
@@ -179,7 +179,7 @@ func handleRetryRelease(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return err
 		}
 		if fresh.CurrentVersionID != versionID || fresh.Status != instance.Status || fresh.GroupID != instance.GroupID {
-			return errors.New("instance changed; refresh before retrying")
+			return errInstanceChanged
 		}
 		fresh.ReleasePrepared = false
 		task, err = queueInstanceActionTask(ctx, services, fresh, group, host, domain.TaskTypePublishVersion, map[string]any{"version_id": versionID, "reason": "retry_release_preparation"})
@@ -215,10 +215,10 @@ func queueImageRelease(ctx context.Context, w http.ResponseWriter, app pbcore.Ap
 			return err
 		}
 		if busy {
-			return errors.New("wait for the current release task to finish")
+			return errInstanceReleaseBusy
 		}
 		if fresh.Status != instance.Status || fresh.CurrentVersionID != instance.CurrentVersionID || fresh.GroupID != instance.GroupID {
-			return errors.New("instance changed; refresh before retrying")
+			return errInstanceChanged
 		}
 		version, err := tx.FindRecordById(instanceVersionsCollection, target.Id)
 		if err != nil {

@@ -6,6 +6,7 @@ export interface VPS {
   setup_mode: string;
   runtime_kind: string;
   runtime_owner?: string;
+  runtime_tools_image?: string;
   vps_id: string;
   group_id: string;
   host_id: string;
@@ -27,14 +28,8 @@ export interface VPS {
 export interface CreateVPSInput {
   name: string;
   access_mode: AccessMode;
-  ip?: string;
-  ssh_user?: string;
-  ssh_port?: number;
-  ssh_key?: string;
-  password?: string;
-  configure_ssh?: boolean;
-  // Optional provider-managed fields. The backend currently supports DigitalOcean.
-  provider?: string;
+  // Provider-managed fields. The backend currently supports DigitalOcean.
+  provider: string;
   region?: string;
   provider_size?: string;
 }
@@ -124,12 +119,6 @@ export async function createVPS(input: CreateVPSInput): Promise<CreateVPSRespons
   const body = {
     name: input.name.trim(),
     access_mode: input.access_mode,
-    ip: (input.ip || '').trim(),
-    ssh_user: (input.ssh_user || '').trim(),
-    ssh_port: input.ssh_port || 0,
-    ssh_key: (input.ssh_key || '').trim(),
-    password: input.password || '',
-    configure_ssh: input.configure_ssh || false,
     provider,
     region: (input.region || '').trim(),
     provider_size: (input.provider_size || '').trim()
@@ -239,6 +228,35 @@ export async function syncVPSAgent(id: string): Promise<SyncVPSAgentResponse> {
   const payload = await parseJsonSafe<SyncVPSAgentResponse & { error?: string; message?: string }>(response);
   if (!response.ok) {
     throw new Error(payload.error || payload.message || 'Failed to sync backup agent');
+  }
+  return payload;
+}
+
+export interface UpgradeVPSAgentResponse {
+  ok: boolean;
+  vps_id: string;
+  group_id: string;
+  host_id: string;
+  task_id: string;
+  status: string;
+  release: string;
+  target_tools_image: string;
+}
+
+export async function upgradeVPSAgent(id: string, release = ''): Promise<UpgradeVPSAgentResponse> {
+  const token = requireToken();
+  const trimmedRelease = release.trim();
+  const response = await authFetch(`${PB_URL}/api/vps/${encodeURIComponent(id)}/upgrade-agent`, {
+    method: 'POST',
+    headers: {
+      ...authHeader(token),
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(trimmedRelease ? { release: trimmedRelease } : {})
+  });
+  const payload = await parseJsonSafe<UpgradeVPSAgentResponse & { error?: string; message?: string }>(response);
+  if (!response.ok) {
+    throw new Error(payload.error || payload.message || 'Failed to upgrade backup agent');
   }
   return payload;
 }

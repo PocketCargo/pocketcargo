@@ -32,12 +32,6 @@ type RegisterOptions struct {
 type createVPSRequest struct {
 	Name         string `json:"name"`
 	AccessMode   string `json:"access_mode"`
-	IP           string `json:"ip"`
-	SSHUser      string `json:"ssh_user"`
-	SSHPort      int    `json:"ssh_port"`
-	SSHKey       string `json:"ssh_key"`
-	Password     string `json:"password"`
-	ConfigureSSH bool   `json:"configure_ssh"`
 	Provider     string `json:"provider"`
 	Region       string `json:"region"`
 	ProviderSize string `json:"provider_size"`
@@ -48,25 +42,26 @@ type deleteVPSRequest struct {
 }
 
 type vpsResponse struct {
-	SetupMode      string `json:"setup_mode"`
-	RuntimeKind    string `json:"runtime_kind"`
-	RuntimeOwner   string `json:"runtime_owner,omitempty"`
-	VPSID          string `json:"vps_id"`
-	GroupID        string `json:"group_id"`
-	HostID         string `json:"host_id"`
-	Name           string `json:"name"`
-	AccessMode     string `json:"access_mode"`
-	HostStatus     string `json:"host_status"`
-	GroupStatus    string `json:"group_status"`
-	IP             string `json:"ip"`
-	Provider       string `json:"provider"`
-	ProviderHostID string `json:"provider_host_id"`
-	Region         string `json:"region"`
-	ProviderSize   string `json:"provider_size"`
-	ErrorMessage   string `json:"error_message"`
-	InstanceCount  int    `json:"instance_count"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	SetupMode         string `json:"setup_mode"`
+	RuntimeKind       string `json:"runtime_kind"`
+	RuntimeOwner      string `json:"runtime_owner,omitempty"`
+	RuntimeToolsImage string `json:"runtime_tools_image,omitempty"`
+	VPSID             string `json:"vps_id"`
+	GroupID           string `json:"group_id"`
+	HostID            string `json:"host_id"`
+	Name              string `json:"name"`
+	AccessMode        string `json:"access_mode"`
+	HostStatus        string `json:"host_status"`
+	GroupStatus       string `json:"group_status"`
+	IP                string `json:"ip"`
+	Provider          string `json:"provider"`
+	ProviderHostID    string `json:"provider_host_id"`
+	Region            string `json:"region"`
+	ProviderSize      string `json:"provider_size"`
+	ErrorMessage      string `json:"error_message"`
+	InstanceCount     int    `json:"instance_count"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 type createVPSResponse struct {
@@ -139,7 +134,7 @@ func Register(builder *appkit.Builder, resolve resolver, opts RegisterOptions) {
 		case http.MethodGet:
 			handleListVPS(r.Context(), w, r, resolve)
 		case http.MethodPost:
-			handleCreateVPS(r.Context(), w, r, resolve, opts)
+			handleCreateVPS(r.Context(), w, r, resolve)
 		case http.MethodDelete:
 			req := deleteVPSRequest{}
 			if err := common.DecodeJSON(r, &req); err != nil {
@@ -188,6 +183,12 @@ func Register(builder *appkit.Builder, resolve resolver, opts RegisterOptions) {
 				return
 			}
 			handleSyncAgent(r.Context(), w, r, resolve, id)
+		case "upgrade-agent":
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			handleUpgradeAgent(r.Context(), w, r, resolve, id)
 		case vpsSubCredentials:
 			switch r.Method {
 			case http.MethodGet:
@@ -283,7 +284,7 @@ func handleListVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, 
 	common.WriteJSON(w, http.StatusOK, listVPSResponse{Items: items})
 }
 
-func handleCreateVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, resolve resolver, opts RegisterOptions) {
+func handleCreateVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, resolve resolver) {
 	userID, ok := common.RequireAuthUserID(w, r)
 	if !ok {
 		return
@@ -301,21 +302,6 @@ func handleCreateVPS(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	accessMode := normalizeAccessMode(req.AccessMode)
-	if accessMode == "" {
-		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "access_mode must be local or ssh"})
-		return
-	}
-
-	if accessMode == domain.AccessModeLocal && !opts.LocalHostEnabled {
-		common.WriteJSON(w, http.StatusConflict, map[string]string{
-			"error": "local access_mode is available only on native Linux; use ssh access_mode instead",
-			"code":  "LOCAL_MODE_REQUIRES_SSH",
-			"hint":  "set access_mode=ssh and provide ip with ssh credentials",
-		})
-		return
-	}
-
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
@@ -323,137 +309,26 @@ func handleCreateVPS(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 
 	provider := strings.TrimSpace(req.Provider)
-	if provider != "" && provider != "digitalocean" {
+	if provider == "" {
+		common.WriteJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "provider is required; use /api/vps/bootstrap or /api/vps/attach for hosts without a cloud provider",
+		})
+		return
+	}
+	if provider != "digitalocean" {
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "only digitalocean provider is supported"})
 		return
 	}
-	if provider != "" && accessMode != domain.AccessModeSSH {
+	if normalizeAccessMode(req.AccessMode) != domain.AccessModeSSH {
 		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "provider hosts require ssh access_mode"})
 		return
 	}
 
-	sshUser := strings.TrimSpace(req.SSHUser)
-	sshPort := req.SSHPort
-	sshKey := strings.TrimSpace(req.SSHKey)
-	password := strings.TrimSpace(req.Password)
-	ip := strings.TrimSpace(req.IP)
-
-	if accessMode == domain.AccessModeSSH && provider == "" {
-		if ip == "" {
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "ip is required for ssh access_mode"})
-			return
-		}
-		if sshUser == "" {
-			sshUser = "root"
-		}
-		if sshPort == 0 {
-			sshPort = 22
-		}
-		if sshKey == "" && password == "" {
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "provide ssh_key or password"})
-			return
-		}
-		if sshKey != "" && password != "" {
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "ssh_key and password cannot be used together"})
-			return
-		}
-	}
-	if provider != "" {
-		if ip != "" || sshKey != "" || password != "" {
-			common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "provider hosts cannot specify ip or ssh credentials"})
-			return
-		}
-		req.Name = name
-		req.Provider = provider
-		req.Region = strings.TrimSpace(req.Region)
-		req.ProviderSize = strings.TrimSpace(req.ProviderSize)
-		createRootlessProviderHost(ctx, w, services, userID, req)
-		return
-	}
-
-	if accessMode == domain.AccessModeLocal {
-		ip = ""
-		sshUser = ""
-		sshPort = 0
-		sshKey = ""
-		password = ""
-	}
-
-	host := &domain.Host{
-		UserID:       userID,
-		SetupMode:    domain.HostSetupLegacy,
-		Name:         name,
-		Provider:     provider,
-		Region:       strings.TrimSpace(req.Region),
-		ProviderSize: strings.TrimSpace(req.ProviderSize),
-		AccessMode:   accessMode,
-		IP:           ip,
-		SSHUser:      sshUser,
-		SSHPort:      sshPort,
-		SSHKey:       sshKey,
-		ConfigureSSH: req.ConfigureSSH,
-		Status:       domain.HostStatusProvisioning,
-		ErrorMessage: "",
-	}
-	if err := services.Hosts.SaveHost(ctx, host); err != nil {
-		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-
-	group := &domain.Group{
-		UserID:       userID,
-		HostID:       host.ID,
-		Name:         name,
-		Status:       domain.GroupStatusProvisioning,
-		ErrorMessage: "",
-	}
-	if err := services.Groups.SaveGroup(ctx, group); err != nil {
-		common.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-
-	task := &domain.Task{
-		Type:       domain.TaskTypeProvisionHost,
-		Status:     domain.TaskStatusPending,
-		GroupID:    group.ID,
-		HostID:     host.ID,
-		MaxRetries: 3,
-		Payload: map[string]any{
-			"host_id":       host.ID,
-			"group_id":      group.ID,
-			"access_mode":   string(accessMode),
-			"ip":            ip,
-			"ssh_user":      sshUser,
-			"ssh_port":      sshPort,
-			"ssh_key":       sshKey,
-			"password":      password,
-			"configure_ssh": req.ConfigureSSH,
-		},
-		IdempotencyKey: uniqueTaskKey("provision_host", group.ID),
-	}
-
-	if err := services.Tasks.SaveTask(ctx, task); err != nil {
-		failure := "failed to enqueue provision_host task: " + err.Error()
-		host.Status = domain.HostStatusError
-		host.ErrorMessage = failure
-		_ = services.Hosts.SaveHost(ctx, host)
-		group.Status = domain.GroupStatusError
-		group.ErrorMessage = failure
-		_ = services.Groups.SaveGroup(ctx, group)
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": failure})
-		return
-	}
-
-	common.WriteJSON(w, http.StatusCreated, createVPSResponse{
-		OK:          true,
-		VPSID:       group.ID,
-		GroupID:     group.ID,
-		HostID:      host.ID,
-		Status:      string(group.Status),
-		TaskID:      task.ID,
-		AccessMode:  string(accessMode),
-		Provisioner: "provision_host",
-	})
+	req.Name = name
+	req.Provider = provider
+	req.Region = strings.TrimSpace(req.Region)
+	req.ProviderSize = strings.TrimSpace(req.ProviderSize)
+	createRootlessProviderHost(ctx, w, services, userID, req)
 }
 
 func handleGetVPS(ctx context.Context, w http.ResponseWriter, r *http.Request, resolve resolver, id string) {
@@ -776,6 +651,7 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 
 	kind := "legacy_unknown"
 	owner := ""
+	toolsImage := ""
 	setup := host.SetupMode
 	if setup == "" {
 		setup = domain.HostSetupLegacy
@@ -783,6 +659,7 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 	if host.RuntimeProfile != nil {
 		kind = host.RuntimeProfile.Kind
 		owner = host.RuntimeProfile.OwnerUser
+		toolsImage = host.RuntimeProfile.ToolsImage
 	} else if setup == domain.HostSetupAttach || setup == domain.HostSetupProviderRootless || setup == domain.HostSetupBootstrapRootless {
 		kind = "pending_rootless"
 	}
@@ -791,7 +668,7 @@ func mapVPS(group *domain.Group, host *domain.Host, instanceCount int) vpsRespon
 		errorMessage = strings.TrimSpace(group.ErrorMessage)
 	}
 	return vpsResponse{
-		SetupMode: setup, RuntimeKind: kind, RuntimeOwner: owner,
+		SetupMode: setup, RuntimeKind: kind, RuntimeOwner: owner, RuntimeToolsImage: toolsImage,
 		VPSID:          group.ID,
 		GroupID:        group.ID,
 		HostID:         host.ID,

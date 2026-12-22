@@ -1,7 +1,10 @@
 # DigitalOcean Rootless provisioning
 
 New DigitalOcean hosts created through `POST /api/vps` use `provider_rootless`.
-Existing hosts keep their recorded setup mode and are not converted.
+`POST /api/vps` now requires a provider; legacy non-provider SSH/local host
+creation was removed. Use `POST /api/vps/bootstrap` or `POST /api/vps/attach`
+for self-managed hosts. Existing hosts keep their recorded setup mode and are
+not converted.
 
 ## Installation assets
 

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, getVPSCredentials, isAuthInitialized, isLoggedIn, syncVPSAgent, type Instance, type VPSCredentials, type VPS } from '$lib/api';
+  import { retryHostAttachment, deleteVPS, fetchInstances, getVPS, getVPSCredentials, isAuthInitialized, isLoggedIn, syncVPSAgent, upgradeVPSAgent, type Instance, type VPSCredentials, type VPS } from '$lib/api';
   import { Button } from '$lib/components/ui/button';
   import { Badge } from '$lib/components/ui/badge';
   import * as Card from '$lib/components/ui/card';
   import * as Table from '$lib/components/ui/table';
   import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
-  import { Boxes, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-svelte';
+  import { ArrowUp, Boxes, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-svelte';
 
   const vpsId = $page.params.id || '';
   let vps = $state<VPS | null>(null);
@@ -19,6 +19,10 @@
   let syncingAgent = $state(false);
   let syncAgentMessage = $state('');
   let syncAgentError = $state('');
+  let upgradingAgent = $state(false);
+  let upgradeAgentMessage = $state('');
+  let upgradeAgentError = $state('');
+  let upgradeAgentTaskId = $state('');
   let credentials = $state<VPSCredentials | null>(null);
   let credentialsLoading = $state(false);
   let credentialsError = $state('');
@@ -119,6 +123,27 @@
     }
   }
 
+  async function handleUpgradeAgent() {
+    if (!vps) return;
+    if (!confirm('Upgrade the host backup agent to the configured PocketCargo release? The agent container will be briefly recreated.')) {
+      return;
+    }
+    upgradingAgent = true;
+    upgradeAgentMessage = '';
+    upgradeAgentError = '';
+    upgradeAgentTaskId = '';
+    try {
+      const response = await upgradeVPSAgent(vps.vps_id);
+      upgradeAgentTaskId = response.task_id;
+      upgradeAgentMessage = `Upgrade queued for ${response.release}.`;
+      await loadData(true);
+    } catch (err) {
+      upgradeAgentError = err instanceof Error ? err.message : 'Failed to upgrade backup agent';
+    } finally {
+      upgradingAgent = false;
+    }
+  }
+
   async function revealCredentials() {
     credentialsLoading = true;
     credentialsError = '';
@@ -205,9 +230,15 @@
           Refresh
         </Button>
         {#if isRunning(vps)}
-          <Button variant="outline" onclick={handleSyncAgent} disabled={syncingAgent || loading}>
+          <Button variant="outline" onclick={handleSyncAgent} disabled={syncingAgent || upgradingAgent || loading}>
             <RefreshCw class={syncingAgent ? 'size-4 animate-spin' : 'size-4'} />
             {syncingAgent ? 'Syncing agent...' : 'Sync agent'}
+          </Button>
+        {/if}
+        {#if isRunning(vps) && vps.runtime_kind === 'rootless'}
+          <Button variant="outline" onclick={handleUpgradeAgent} disabled={upgradingAgent || syncingAgent || loading} data-testid="vps-upgrade-agent">
+            <ArrowUp class={upgradingAgent ? 'size-4 animate-bounce' : 'size-4'} />
+            {upgradingAgent ? 'Queueing upgrade...' : 'Upgrade agent'}
           </Button>
         {/if}
         <Button href={`/instances/new?vps_id=${encodeURIComponent(vps.vps_id)}`} disabled={!isRunning(vps)}>
@@ -245,12 +276,32 @@
       </Alert>
     {/if}
 
+    {#if upgradeAgentError}
+      <Alert variant="destructive" data-testid="vps-detail-upgrade-agent-error">
+        <AlertTitle>Backup agent upgrade failed</AlertTitle>
+        <AlertDescription class="break-words whitespace-pre-wrap">{upgradeAgentError}</AlertDescription>
+      </Alert>
+    {:else if upgradeAgentMessage}
+      <Alert data-testid="vps-detail-upgrade-agent-success">
+        <AlertTitle>Backup agent upgrade queued</AlertTitle>
+        <AlertDescription>
+          {upgradeAgentMessage}
+          {#if upgradeAgentTaskId}
+            <a class="font-medium text-sky-700 hover:underline" href={`/tasks/${upgradeAgentTaskId}`}>View task {upgradeAgentTaskId}</a>
+          {/if}
+        </AlertDescription>
+      </Alert>
+    {/if}
+
     <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       <Card.Root>
         <Card.Header>
           <Card.Description>Access mode</Card.Description>
           <Card.Title class="text-base">{vps.access_mode}</Card.Title>
           <Card.Description>{vps.runtime_kind || 'legacy_unknown'}{vps.runtime_owner ? ` / ${vps.runtime_owner}` : ''}</Card.Description>
+          {#if vps.runtime_tools_image}
+            <Card.Description class="break-all text-xs">Tools pin <code>{vps.runtime_tools_image}</code></Card.Description>
+          {/if}
         </Card.Header>
       </Card.Root>
       <Card.Root>

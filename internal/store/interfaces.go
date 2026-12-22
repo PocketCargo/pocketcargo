@@ -29,11 +29,22 @@ type InstanceRepository interface {
 	Save(context.Context, *domain.Instance) error
 }
 
+type TaskFilter struct {
+	UserID     string
+	Status     domain.TaskStatus
+	Type       domain.TaskType
+	InstanceID string
+	GroupID    string
+	HostID     string
+	Limit      int
+}
+
 type TaskRepository interface {
 	GetByID(context.Context, string) (*domain.Task, error)
 	Save(context.Context, *domain.Task) error
 	ClaimPending(context.Context, string, string) (bool, error)
 	ListPendingDue(context.Context, int) ([]*domain.Task, error)
+	List(context.Context, TaskFilter) ([]*domain.Task, error)
 }
 
 type BackupRepository interface {

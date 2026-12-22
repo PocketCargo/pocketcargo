@@ -5,7 +5,7 @@
   import { initAuth, logout } from '$lib/api';
   import { loadCapabilities } from '$lib/stores/capabilities';
   import { cn } from '$lib/utils';
-  import { Boxes, LogOut, Menu, Package2, Server, Settings, X } from 'lucide-svelte';
+  import { Activity, Boxes, LogOut, Menu, Package2, Server, Settings, X } from 'lucide-svelte';
 
   let { children } = $props();
   let sidebarOpen = $state(false);
@@ -13,6 +13,7 @@
   const navItems = [
     { href: '/vps', label: 'VPS', testId: 'nav-vps', icon: Server },
     { href: '/instances', label: 'Instances', testId: 'nav-instances', icon: Boxes },
+    { href: '/tasks', label: 'Tasks', testId: 'nav-tasks', icon: Activity },
     { href: '/settings', label: 'Settings', testId: 'nav-settings', icon: Settings }
   ];
 

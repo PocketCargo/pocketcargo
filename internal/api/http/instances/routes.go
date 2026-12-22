@@ -942,7 +942,7 @@ func handleStartInstanceAction(
 		"reason": "user_start_instance",
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -993,7 +993,7 @@ func handleRestartInstanceAction(
 		"reason": "user_restart_instance",
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1053,7 +1053,7 @@ func handleStopInstanceAction(
 		"full_backup_on_stop": req.FullBackupOnStop,
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1095,7 +1095,7 @@ func handleDestroyInstanceAction(
 		"full_backup_on_delete": true,
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1137,7 +1137,7 @@ func handlePurgeInstanceAction(
 		"force":  force,
 	})
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -1293,7 +1293,7 @@ func handleRestoreInstanceAction(
 
 	task, err := queueInstanceActionTask(ctx, services, instance, group, host, domain.TaskTypeRestoreInstanceDB, payload)
 	if err != nil {
-		common.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInstanceQueueError(w, err)
 		return
 	}
 
@@ -2059,7 +2059,7 @@ func queueInstanceActionTask(
 				return err
 			}
 			if fresh.Status != instance.Status || fresh.CurrentVersionID != instance.CurrentVersionID || fresh.CurrentGeneration != instance.CurrentGeneration || fresh.CurrentStorageSnapshot != instance.CurrentStorageSnapshot || fresh.GroupID != instance.GroupID {
-				return errors.New("instance changed; refresh before retrying")
+				return errInstanceChanged
 			}
 			task, err = queueInstanceActionTask(ctx, scoped, fresh, group, host, taskType, payload)
 			return err
@@ -2071,7 +2071,7 @@ func queueInstanceActionTask(
 	}
 	prevStatus := instance.Status
 	if prevStatus == domain.InstanceStatusMigrating {
-		return nil, errors.New("wait for the current instance task to finish")
+		return nil, errInstanceTaskBusy
 	}
 	if services.App != nil {
 		busy, err := imageReleaseBusy(services.App, instance.ID)
@@ -2079,7 +2079,7 @@ func queueInstanceActionTask(
 			return nil, err
 		}
 		if busy {
-			return nil, errors.New("wait for the current release task to finish")
+			return nil, errInstanceReleaseBusy
 		}
 	}
 	prevMessage := instance.LastErrorMessage

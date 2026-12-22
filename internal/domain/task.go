@@ -30,6 +30,7 @@ const (
 	TaskTypeUpdateDNS         TaskType = "update_dns"
 	TaskTypePublishVersion    TaskType = "publish_version"
 	TaskTypePruneOldVersions  TaskType = "prune_old_versions"
+	TaskTypeUpgradeAgent      TaskType = "upgrade_agent"
 )
 
 type Task struct {
@@ -50,4 +51,26 @@ type Task struct {
 	CompletedAt    *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+func (t TaskType) Valid() bool {
+	switch t {
+	case TaskTypeProvisionHost, TaskTypeStartInstance, TaskTypeRestartInstance, TaskTypeStopInstance,
+		TaskTypeDestroyInstance, TaskTypePurgeInstance, TaskTypeBackupManual, TaskTypeDailyFullBackup,
+		TaskTypeRestoreInstanceDB, TaskTypeSyncBackupMode, TaskTypeFinalBackup, TaskTypeDestroyGroup,
+		TaskTypePruneDBGeneration, TaskTypeUpdateDNS, TaskTypePublishVersion, TaskTypePruneOldVersions,
+		TaskTypeUpgradeAgent:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s TaskStatus) Valid() bool {
+	switch s {
+	case TaskStatusPending, TaskStatusRunning, TaskStatusSucceeded, TaskStatusFailed:
+		return true
+	default:
+		return false
+	}
 }

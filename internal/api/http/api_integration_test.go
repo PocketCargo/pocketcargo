@@ -3250,119 +3250,28 @@ func TestHostsForbiddenAcrossUsers(t *testing.T) {
 	doJSONAuth(t, http.MethodGet, baseURL+"/api/hosts/"+host.ID, userB.Token, nil, http.StatusForbidden, nil)
 }
 
-func TestVPSCreateQueuesProvisionAndAllowsMultipleHosts(t *testing.T) {
+func TestVPSCreateRejectsLegacyModes(t *testing.T) {
 	baseURL, shutdown := startTestApp(t)
 	defer shutdown()
 
-	user := registerAndLogin(t, baseURL, "vps-create")
+	user := registerAndLogin(t, baseURL, "vps-create-legacy-rejected")
 
-	var created vpsCreateResponse
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "my-vps",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.9",
-		"ssh_user":    "root",
-		"ssh_port":    22,
-		"password":    "TempPass-123",
-	}, http.StatusCreated, &created)
-
-	if !created.OK {
-		t.Fatalf("expected ok=true")
-	}
-	if created.VPSID == "" || created.HostID == "" || created.GroupID == "" {
-		t.Fatalf("expected vps_id/host_id/group_id")
-	}
-	if created.TaskID == "" {
-		t.Fatalf("expected task id")
-	}
-	if created.Status != "provisioning" && created.Status != "error" {
-		t.Fatalf("expected provisioning/error status, got %q", created.Status)
+	for _, body := range []map[string]any{
+		{"name": "legacy-ssh-vps", "access_mode": "ssh", "ip": "10.0.0.9", "ssh_user": "root", "password": "TempPass-123"},
+		{"name": "legacy-local-vps", "access_mode": "local"},
+		{"name": "missing-provider"},
+	} {
+		doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, body, http.StatusBadRequest, nil)
 	}
 
-	var host map[string]any
-	doJSONAuth(t, http.MethodGet, baseURL+"/api/hosts/"+created.HostID, user.Token, nil, http.StatusOK, &host)
-	if host["status"] != "provisioning" && host["status"] != "error" {
-		t.Fatalf("expected host provisioning/error, got %v", host["status"])
+	var listed struct {
+		Items []map[string]any `json:"items"`
 	}
-
-	var group map[string]any
-	doJSONAuth(t, http.MethodGet, baseURL+"/api/groups/"+created.GroupID, user.Token, nil, http.StatusOK, &group)
-	if group["status"] != "provisioning" && group["status"] != "error" {
-		t.Fatalf("expected group provisioning/error, got %v", group["status"])
+	doJSONAuth(t, http.MethodGet, baseURL+"/api/vps", user.Token, nil, http.StatusOK, &listed)
+	if len(listed.Items) != 0 {
+		t.Fatalf("legacy VPS creation should not persist records, got %d", len(listed.Items))
 	}
-
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "my-second-vps",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.10",
-		"ssh_user":    "root",
-		"ssh_key":     "ssh-rsa AAAA",
-	}, http.StatusCreated, nil)
 }
-
-// Multi-host creation is always available in self-hosted PocketCargo. The
-// capability snapshot is informational and cannot revoke this API.
-func TestVPSCreateIgnoresMultiHostCapabilityToggle(t *testing.T) {
-	baseURL, shutdown := startTestApp(t)
-	defer shutdown()
-
-	user := registerAndLogin(t, baseURL, "vps-multi-host")
-
-	var created vpsCreateResponse
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "first-vps",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.11",
-		"ssh_user":    "root",
-		"password":    "TempPass-123",
-	}, http.StatusCreated, &created)
-	if created.VPSID == "" {
-		t.Fatalf("expected first vps to be created")
-	}
-
-	// A second host succeeds before any capability change.
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "second-vps-pre-flip",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.12",
-		"ssh_user":    "root",
-		"password":    "TempPass-123",
-	}, http.StatusCreated, nil)
-
-	// Change the snapshot value; creation remains available.
-	setTestCapability(t, baseURL, "multi_host", true)
-
-	// Now the second host create must succeed.
-	var second vpsCreateResponse
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "second-vps-post-flip",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.13",
-		"ssh_user":    "root",
-		"password":    "TempPass-123",
-	}, http.StatusCreated, &second)
-	if second.VPSID == "" || second.HostID == "" || second.GroupID == "" {
-		t.Fatalf("expected second vps to be created when multi_host is enabled")
-	}
-	if second.VPSID == created.VPSID {
-		t.Fatalf("expected distinct vps_ids, got %q twice", second.VPSID)
-	}
-
-	// The API remains available after the snapshot value changes again.
-	setTestCapability(t, baseURL, "multi_host", false)
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "third-vps-post-revoke",
-		"access_mode": "ssh",
-		"ip":          "10.0.0.14",
-		"ssh_user":    "root",
-		"password":    "TempPass-123",
-	}, http.StatusCreated, nil)
-}
-
-// TestUserCreateAllowsSecondUserWhenMultiUserCapabilityEnabled covers the
-// other capability-gated enforcement: pbapp's enforceSingleCoreUser hook.
-// Default core edition rejects a second user; flipping multi_user lets
-// PocketBase's default users-collection CRUD proceed.
 func TestUserCreateAllowsSecondUserWhenMultiUserCapabilityEnabled(t *testing.T) {
 	baseURL, shutdown := startTestApp(t)
 	defer shutdown()
@@ -3602,28 +3511,6 @@ func TestVPSListReturnsOnlyOwnedVPS(t *testing.T) {
 	}
 	if first["vps_id"] == viewerGroupID {
 		t.Fatalf("viewer vps should not be visible")
-	}
-}
-
-func TestVPSCreateRejectsLocalWhenCapabilityDisabled(t *testing.T) {
-	t.Setenv("POCKETCARGO_IN_CONTAINER", "1")
-
-	baseURL, shutdown := startTestApp(t)
-	defer shutdown()
-
-	user := registerAndLogin(t, baseURL, "vps-local-disabled")
-
-	var response map[string]any
-	doJSONAuth(t, http.MethodPost, baseURL+"/api/vps", user.Token, map[string]any{
-		"name":        "local-vps",
-		"access_mode": "local",
-	}, http.StatusConflict, &response)
-
-	if response["code"] != "LOCAL_MODE_REQUIRES_SSH" {
-		t.Fatalf("expected LOCAL_MODE_REQUIRES_SSH, got %v", response["code"])
-	}
-	if response["hint"] == "" {
-		t.Fatalf("expected non-empty hint")
 	}
 }
 

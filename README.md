@@ -101,6 +101,8 @@ Implemented (current):
 - CLI-compatible instance list API (`GET /api/instances`)
 - backup APIs (`GET/POST /api/instance-backups`)
 - vps credential API (`GET /api/vps/:id/credentials`) for generated SSH private key + sudo password retrieval
+- task observability API/UI (`GET /api/tasks`, `GET /api/tasks/:id`, **Tasks** page) and `pccli tasks list|get`
+- explicit rootless backup-agent/runtime tools upgrade via `POST /api/vps/:id/upgrade-agent`, VPS detail UI, and `pccli vps upgrade-agent`
 - DigitalOcean VPS provisioning through `POST /api/vps` with `provider: "digitalocean"`, `region`, and `provider_size`; set `POCKETCARGO_DIGITALOCEAN_TOKEN` on the control plane (the token needs Droplet create/read/delete and Tag create/read access)
 
 The VPS creation form reads DigitalOcean regions, sizes, and defaults from **Settings → Configuration → Providers** (`provider.digitalocean.regions`, `provider.digitalocean.sizes`, `provider.digitalocean.default_region`, `provider.digitalocean.default_size`). Built-in defaults include US West (San Francisco), US East (New York), Singapore, and Europe (Frankfurt, Germany), with 512 MB, 1 GB, and 2 GB Basic shared CPU sizes and Singapore / 1 GB as defaults. Edit the lists in Settings to change the selectable regions, sizes, or defaults; provider API availability still applies.

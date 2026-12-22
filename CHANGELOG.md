@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Removed legacy non-provider VPS creation through `POST /api/vps`. Use
+  `POST /api/vps/bootstrap` or `POST /api/vps/attach` for self-managed hosts,
+  or specify a cloud provider.
+
 ### Fixed
 
+- Conflicting instance actions caused by an active instance/release task now
+  return `409 Conflict` instead of `500 Internal Server Error`.
 - Rootless backup agent containers now use `--restart always` and existing
   containers are updated during install or configuration sync, so the agent
   recovers after a host reboot instead of exiting during shutdown.
@@ -16,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Task observability: `GET /api/tasks` (owner-scoped, filterable by status,
+  type, instance, VPS/group and host) and `GET /api/tasks/{id}` return task
+  metadata without task payloads or idempotency keys. The web UI adds a
+  **Tasks** list/detail page and `pccli tasks list|get` exposes the same API.
+- Explicit backup-agent/runtime tools upgrade: `POST /api/vps/{id}/upgrade-agent`
+  queues an `upgrade_agent` task for a running rootless host, with UI and
+  `pccli vps upgrade-agent` entry points. The controller resolves the target
+  release manifest, verifies the pinned tools image (pulling by digest or
+  loading a verified archive), recreates the agent container, updates the
+  runtime manifest and host pin, and rolls back the container and manifest on
+  failure. Concurrent host tasks and duplicate targets are rejected with 409.
 - Master-key rotation with `POCKETCARGO_MASTER_KEY_PREVIOUS` now re-encrypts
   matching stored settings, host SSH secrets, secret environment values and
   instance origin TLS keys with the active key during startup.

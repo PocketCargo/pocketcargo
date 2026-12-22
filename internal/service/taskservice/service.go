@@ -45,3 +45,10 @@ func (s *Service) ListPendingDueTasks(ctx context.Context, limit int) ([]*domain
 	}
 	return s.repos.Tasks.ListPendingDue(ctx, limit)
 }
+
+func (s *Service) ListTasks(ctx context.Context, filter store.TaskFilter) ([]*domain.Task, error) {
+	if s.repos.Tasks == nil {
+		return nil, ErrTaskStoreUnavailable
+	}
+	return s.repos.Tasks.List(ctx, filter)
+}
