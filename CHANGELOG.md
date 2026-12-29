@@ -5,6 +5,17 @@ All notable changes to PocketCargo are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-29
+
+### Fixed
+
+- `install.sh` no longer replaces the shell's stdin when invoked through a pipe
+  (`curl ... | sudo bash`). The Go installer now receives `/dev/tty` explicitly,
+  so bash continues reading the script while interactive prompts work.
+- The control-plane backup script now exits successfully after cleanup when
+  optional staging variables are empty, so the systemd backup unit no longer
+  reports failure after creating a valid archive.
+
 ## [0.3.0] - 2026-12-29
 
 ### Removed
