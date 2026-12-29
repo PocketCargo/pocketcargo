@@ -29,13 +29,12 @@ for tool in curl sha256sum awk mktemp; do
   fi
 done
 
-if [[ ! -t 0 ]]; then
-  if { exec 3</dev/tty; } 2>/dev/null; then
-    exec <&3 3<&-
-  else
-    echo "This installer is interactive and needs a terminal; run it from an interactive SSH session or console." >&2
-    exit 1
-  fi
+# The script may be running with stdin connected to the curl pipe. Do not
+# replace fd 0 here (bash reads the remaining script from it); delegate the
+# interactive prompts to the Go installer with an explicit /dev/tty redirection.
+if [[ ! -t 0 ]] && ! { : </dev/tty; } 2>/dev/null; then
+  echo "This installer is interactive and needs a terminal; run it from an interactive SSH session or console." >&2
+  exit 1
 fi
 
 base="${POCKETCARGO_DOWNLOAD_BASE:-https://github.com/PocketCargo/pocketcargo/releases/download/$VERSION}"
@@ -69,4 +68,4 @@ verify_asset "$tmp/pocketcargo-linux-amd64" "pocketcargo-linux-amd64"
 verify_asset "$tmp/$ui_name" "$ui_name"
 chmod 755 "$tmp/pocketcargo-linux-amd64"
 
-"$tmp/pocketcargo-linux-amd64" install --version "$VERSION" --source-dir "$tmp"
+"$tmp/pocketcargo-linux-amd64" install --version "$VERSION" --source-dir "$tmp" </dev/tty

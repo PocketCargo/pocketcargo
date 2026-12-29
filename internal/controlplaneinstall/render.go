@@ -82,9 +82,10 @@ stage=""
 sqlite_stage=""
 tmp_archive=""
 cleanup() {
-  [ -n "$stage" ] && rm -rf -- "$stage"
-  [ -n "$sqlite_stage" ] && rm -rf -- "$sqlite_stage"
-  [ -n "$tmp_archive" ] && rm -f -- "$tmp_archive"
+  if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
+  if [ -n "$sqlite_stage" ]; then rm -rf -- "$sqlite_stage"; fi
+  if [ -n "$tmp_archive" ]; then rm -f -- "$tmp_archive"; fi
+  return 0
 }
 trap cleanup EXIT
 mkdir -p "$BACKUP_DIR"

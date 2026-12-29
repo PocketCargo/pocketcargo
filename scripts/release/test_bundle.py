@@ -67,6 +67,8 @@ class ReleaseBundleTests(unittest.TestCase):
             install_script = (root / "release/install.sh").read_text()
             self.assertIn("v1.2.3", install_script)
             self.assertNotIn("__POCKETCARGO_INSTALL_VERSION__", install_script)
+            self.assertNotIn("exec <&3", install_script)
+            self.assertIn("</dev/tty", install_script)
             self.assertTrue((root / "release/install.sh").stat().st_mode & 0o111)
             args.tools_image = "ghcr.io/pocketcargo/pocketcargo-tools:latest"
             with self.assertRaises(ValueError):

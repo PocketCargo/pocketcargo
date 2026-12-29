@@ -1,7 +1,9 @@
 package controlplaneinstall
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,10 +13,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +142,91 @@ func TestRenderBackupScriptSyntax(t *testing.T) {
 	command.Stdin = strings.NewReader(RenderBackupScript(Options{BackupRetention: 7}))
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("backup script syntax error: %v: %s", err, output)
+	}
+}
+
+func TestRenderBackupScriptExecutesOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux GNU find/tar and bash")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable")
+	}
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "pocketcargo.env")
+	if err := os.WriteFile(envFile, []byte("POCKETCARGO_MASTER_KEY=\"test-only-key\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(dir, "backup.sh")
+	if err := os.WriteFile(scriptPath, []byte(RenderBackupScript(Options{BackupRetention: 2})), 0700); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(dir, "backups")
+	command := exec.Command("bash", scriptPath)
+	command.Env = append(os.Environ(),
+		"POCKETCARGO_BACKUP_DATA_DIR="+filepath.Join(dir, "missing-pb-data"),
+		"POCKETCARGO_BACKUP_ENV_FILE="+envFile,
+		"POCKETCARGO_BACKUP_DIR="+backupDir,
+	)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("backup script failed: %v: %s", err, output)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archivePath string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tar.gz") {
+			if archivePath != "" {
+				t.Fatalf("expected one backup archive, got %s and %s", archivePath, entry.Name())
+			}
+			archivePath = filepath.Join(backupDir, entry.Name())
+		}
+	}
+	if archivePath == "" {
+		t.Fatalf("backup archive was not created: %v", entries)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("archive mode = %o, want 600", info.Mode().Perm())
+	}
+	file, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gzipReader, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gzipReader.Close()
+	tarReader := tar.NewReader(gzipReader)
+	foundEnv := false
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == "./pocketcargo.env" {
+			payload, err := io.ReadAll(tarReader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(payload) != "POCKETCARGO_MASTER_KEY=\"test-only-key\"\n" {
+				t.Fatalf("unexpected env payload: %q", payload)
+			}
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Fatal("archive is missing pocketcargo.env")
 	}
 }
 
