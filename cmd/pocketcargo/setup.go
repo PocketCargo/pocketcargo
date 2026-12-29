@@ -339,6 +339,9 @@ func promptString(reader *bufio.Reader, out io.Writer, label string, defaultValu
 		return "", err
 	}
 	trimmed := strings.TrimSpace(line)
+	if err != nil && trimmed == "" {
+		return "", fmt.Errorf("%s: unexpected end of input", label)
+	}
 	if trimmed == "" {
 		return defaultValue, nil
 	}
@@ -358,6 +361,9 @@ func promptBool(reader *bufio.Reader, out io.Writer, label string, defaultValue 
 		}
 		trimmed := strings.TrimSpace(strings.ToLower(line))
 		if trimmed == "" {
+			if err != nil {
+				return false, fmt.Errorf("%s: unexpected end of input", label)
+			}
 			return defaultValue, nil
 		}
 		switch trimmed {
@@ -372,15 +378,33 @@ func promptBool(reader *bufio.Reader, out io.Writer, label string, defaultValue 
 
 func promptChoice(reader *bufio.Reader, out io.Writer, label string, options []string, defaultValue string) (string, error) {
 	normalizedDefault := strings.TrimSpace(strings.ToLower(defaultValue))
+	validDefault := false
+	for _, option := range options {
+		if normalizedDefault == option {
+			validDefault = true
+			break
+		}
+	}
 	for {
-		fmt.Fprintf(out, "%s (%s) [%s]: ", label, strings.Join(options, "/"), normalizedDefault)
+		if validDefault {
+			fmt.Fprintf(out, "%s (%s) [%s]: ", label, strings.Join(options, "/"), normalizedDefault)
+		} else {
+			fmt.Fprintf(out, "%s (%s): ", label, strings.Join(options, "/"))
+		}
 		line, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", err
 		}
 		trimmed := strings.TrimSpace(strings.ToLower(line))
 		if trimmed == "" {
-			trimmed = normalizedDefault
+			if err != nil {
+				return "", fmt.Errorf("%s: unexpected end of input", label)
+			}
+			if validDefault {
+				return normalizedDefault, nil
+			}
+			fmt.Fprintf(out, "a value is required; choose one of: %s\n", strings.Join(options, ", "))
+			continue
 		}
 		for _, option := range options {
 			if trimmed == option {

@@ -3,10 +3,14 @@ package controlplaneinstall
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,7 +21,7 @@ import (
 	"time"
 )
 
-func Install(ctx context.Context, opts Options, out io.Writer) error {
+func Install(ctx context.Context, opts Options, out io.Writer) (retErr error) {
 	opts.Normalize()
 	if err := opts.Validate(); err != nil {
 		return err
@@ -45,7 +49,7 @@ func Install(ctx context.Context, opts Options, out io.Writer) error {
 		uid  int
 		gid  int
 	}{
-		{AppDir, 0755, uid, gid},
+		{AppDir, 0755, 0, 0},
 		{DataDir, 0700, uid, gid},
 		{BackupDir, 0700, 0, 0},
 		{BackupLibDir, 0755, 0, 0},
@@ -61,20 +65,73 @@ func Install(ctx context.Context, opts Options, out io.Writer) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("read existing env file: %w", err)
 	}
+	existingData, err := regularFileExists(filepath.Join(DataDir, "data.db"))
+	if err != nil {
+		return err
+	}
+	if err := validateMasterKeySetup(existingEnv, existingData); err != nil {
+		return err
+	}
+	if keyFile := strings.TrimSpace(existingEnv["POCKETCARGO_MASTER_KEY_FILE"]); keyFile != "" {
+		if err := validateMasterKeyFileForService(keyFile, uid, gid); err != nil {
+			return err
+		}
+	}
+	if existingData {
+		hasUser, err := HasCoreUser(ctx, DataDir)
+		if err != nil {
+			return fmt.Errorf("inspect existing PocketCargo data: %w", err)
+		}
+		if hasUser && opts.AdminEmail != "" {
+			return errors.New("existing PocketCargo user found; refusing to overwrite credentials during reinstall")
+		}
+	}
 	envValues, err := MergeEnv(existingEnv, opts)
 	if err != nil {
 		return err
 	}
 
+	caddyActiveBefore, caddyEnabledBefore := serviceState(ctx, "caddy")
+	if err := ensureInstalledCommands(ctx, out, opts); err != nil {
+		return err
+	}
+	snapshot, err := takeInstallSnapshot(ctx)
+	if err != nil {
+		return fmt.Errorf("prepare install rollback snapshot: %w", err)
+	}
+	// Preserve whether Caddy was running before any package installation or
+	// configuration change; the snapshot's file state is captured afterward.
+	snapshot.caddyActive = caddyActiveBefore
+	snapshot.caddyEnabled = caddyEnabledBefore
+	completed := false
+	defer func() {
+		if completed {
+			snapshot.Cleanup()
+			return
+		}
+		if !existingData {
+			if created, checkErr := regularFileExists(filepath.Join(DataDir, "data.db")); checkErr == nil && created {
+				snapshot.keepEnvFile = true
+			}
+		}
+		if restoreErr := snapshot.Restore(ctx); restoreErr != nil {
+			fmt.Fprintf(out, "warning: rollback failed: %v\n", restoreErr)
+			retErr = errors.Join(retErr, fmt.Errorf("rollback failed: %w", restoreErr))
+		}
+		snapshot.Cleanup()
+	}()
+
 	if err := installBinary(opts.BinaryPath, BinaryInstallPath); err != nil {
 		return err
 	}
-	uiBackup, err := installUI(opts.UIArchivePath, UIDir)
-	if err != nil {
+	if err := installUI(opts.UIArchivePath, UIDir); err != nil {
 		return err
 	}
 	if opts.TLSMode == ModeGoCert {
 		if err := ensureDirectory(filepath.Dir(TLSDir), 0755, 0, 0); err != nil {
+			return err
+		}
+		if err := ensureDirectory(TLSDir, 0750, 0, gid); err != nil {
 			return err
 		}
 		if err := installCertificateFiles(opts.CertFile, opts.KeyFile, TLSDir, "pocketcargo.crt", "pocketcargo.key", 0, gid); err != nil {
@@ -96,15 +153,27 @@ func Install(ctx context.Context, opts Options, out io.Writer) error {
 	if err := writeFileAtomic(BackupTimerPath, []byte(RenderBackupTimer()), 0644, 0, 0); err != nil {
 		return err
 	}
-	if err := ensureInstalledCommands(ctx, out, opts); err != nil {
-		return err
-	}
 	if opts.UsesCaddy() {
+		// Stop any previous control plane before Caddy takes over ports 80/443
+		// when switching from a built-in HTTPS/HTTP installation.
+		_ = exec.CommandContext(ctx, "systemctl", "stop", "pocketcargo.service").Run()
 		if err := setupCaddy(ctx, opts, out); err != nil {
 			return err
 		}
+	} else {
+		if err := removeManagedCaddy(ctx, opts, out); err != nil {
+			return err
+		}
+	}
+	if err := cleanupStaleCertificates(opts); err != nil {
+		return err
 	}
 	if opts.AdminEmail != "" {
+		if active, _ := serviceState(ctx, "pocketcargo.service"); active {
+			if err := runSystemctl(ctx, "stop", "pocketcargo.service"); err != nil {
+				return fmt.Errorf("stop PocketCargo before creating the initial user: %w", err)
+			}
+		}
 		if err := setupUser(ctx, opts, envValues, uid, gid); err != nil {
 			return err
 		}
@@ -134,9 +203,7 @@ func Install(ctx context.Context, opts Options, out io.Writer) error {
 	if err := waitForHealth(ctx, opts); err != nil {
 		return err
 	}
-	if uiBackup != "" {
-		_ = os.RemoveAll(uiBackup)
-	}
+	completed = true
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "PocketCargo installation completed")
 	fmt.Fprintf(out, "URL: %s\n", opts.PublicURL)
@@ -162,7 +229,8 @@ func RenderPlan(opts Options, out io.Writer) error {
 	fmt.Fprintf(out, "Environment file: %s\n", EnvFile)
 	fmt.Fprintf(out, "\n--- %s ---\n%s", MainUnitPath, RenderSystemdUnit(opts))
 	if opts.UsesCaddy() {
-		fmt.Fprintf(out, "\n--- %s ---\n%s", CaddyfilePath, RenderCaddyfile(opts))
+		fmt.Fprintf(out, "\n--- %s (managed import block) ---\n%s\n", CaddyfilePath, managedCaddyBlock())
+		fmt.Fprintf(out, "\n--- %s ---\n%s", CaddySitePath, RenderCaddyfile(opts))
 	}
 	fmt.Fprintf(out, "\n--- %s ---\n%s", BackupScriptPath, RenderBackupScript(opts))
 	return nil
@@ -217,9 +285,44 @@ func ensureServiceUser(ctx context.Context) (int, int, error) {
 	return uid, gid, nil
 }
 
+func rejectSymlinkComponents(path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("managed path must be absolute: %s", path)
+	}
+	clean := filepath.Clean(path)
+	current := string(filepath.Separator)
+	for _, part := range strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlinked managed path %s", current)
+		}
+	}
+	return nil
+}
+
 func ensureDirectory(path string, mode os.FileMode, uid, gid int) error {
-	if err := os.MkdirAll(path, mode); err != nil {
+	if err := rejectSymlinkComponents(path); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(path, 0755); err != nil {
 		return fmt.Errorf("create directory %s: %w", path, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("managed path %s is not a real directory", path)
 	}
 	if err := os.Chmod(path, mode); err != nil {
 		return fmt.Errorf("set permissions on %s: %w", path, err)
@@ -230,7 +333,32 @@ func ensureDirectory(path string, mode os.FileMode, uid, gid int) error {
 	return nil
 }
 
+func ensureDirectoryIfMissing(path string, mode os.FileMode, uid, gid int) error {
+	if err := rejectSymlinkComponents(path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("managed path %s is not a real directory", path)
+		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	return ensureDirectory(path, mode, uid, gid)
+}
+
 func writeFileAtomic(path string, content []byte, mode os.FileMode, uid, gid int) error {
+	if err := rejectSymlinkComponents(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlinked managed file %s", path)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -256,6 +384,103 @@ func writeFileAtomic(path string, content []byte, mode os.FileMode, uid, gid int
 	return os.Rename(tempName, path)
 }
 
+func regularFileExists(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("%s must not be a symlink", path)
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil
+	}
+	return true, nil
+}
+
+func validateMasterKeySetup(existingEnv map[string]string, existingData bool) error {
+	hasMaster := strings.TrimSpace(existingEnv["POCKETCARGO_MASTER_KEY"]) != "" ||
+		strings.TrimSpace(existingEnv["POCKETCARGO_MASTER_KEY_FILE"]) != "" ||
+		strings.TrimSpace(existingEnv["POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY"]) != ""
+	if existingData && !hasMaster {
+		return errors.New("existing PocketCargo data found but no master key is configured; restore POCKETCARGO_MASTER_KEY or POCKETCARGO_MASTER_KEY_FILE before reinstalling")
+	}
+	if keyFile := strings.TrimSpace(existingEnv["POCKETCARGO_MASTER_KEY_FILE"]); keyFile != "" {
+		info, err := os.Lstat(keyFile)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE %s is missing or not a regular file", keyFile)
+		}
+		payload, err := os.ReadFile(keyFile)
+		if err != nil || strings.TrimSpace(string(payload)) == "" {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE %s is not readable or is empty", keyFile)
+		}
+	}
+	return nil
+}
+
+func validateMasterKeyFileForService(path string, uid, gid int) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE must be an absolute path: %s", path)
+	}
+	clean := filepath.Clean(path)
+	for _, hidden := range []string{"/root", "/home", "/run/user"} {
+		if clean == hidden || strings.HasPrefix(clean, hidden+string(filepath.Separator)) {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE must not be under %s because the service runs with ProtectHome=true", hidden)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE %s is not accessible: %w", path, err)
+	}
+	clean = resolved
+	for _, hidden := range []string{"/root", "/home", "/run/user"} {
+		if clean == hidden || strings.HasPrefix(clean, hidden+string(filepath.Separator)) {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE must not resolve under %s because the service runs with ProtectHome=true", hidden)
+		}
+	}
+	info, err := os.Lstat(clean)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE %s must be a regular file", path)
+	}
+	if !serviceCanAccess(info, uid, gid, 04) {
+		return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE %s is not readable by the pocketcargo service account; use root:pocketcargo mode 0640 or pocketcargo 0600", path)
+	}
+	current := string(filepath.Separator)
+	parent := filepath.Dir(clean)
+	for _, part := range strings.Split(strings.TrimPrefix(parent, string(filepath.Separator)), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		current = filepath.Join(current, part)
+		dirInfo, statErr := os.Lstat(current)
+		if statErr != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE directory %s is not accessible", current)
+		}
+		if !serviceCanAccess(dirInfo, uid, gid, 01) {
+			return fmt.Errorf("POCKETCARGO_MASTER_KEY_FILE directory %s is not traversable by the pocketcargo service account", current)
+		}
+	}
+	return nil
+}
+
+func serviceCanAccess(info os.FileInfo, uid, gid int, want os.FileMode) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	perm := info.Mode().Perm()
+	if int(stat.Uid) == uid {
+		return perm&(want<<6) != 0
+	}
+	if int(stat.Gid) == gid {
+		return perm&(want<<3) != 0
+	}
+	return perm&want != 0
+}
+
 func installBinary(source, destination string) error {
 	payload, err := os.ReadFile(source)
 	if err != nil {
@@ -264,45 +489,45 @@ func installBinary(source, destination string) error {
 	if len(payload) == 0 {
 		return errors.New("source binary is empty")
 	}
-	if _, err := os.Stat(destination); err == nil {
-		if existing, readErr := os.ReadFile(destination); readErr == nil {
-			_ = writeFileAtomic(destination+".prev", existing, 0755, 0, 0)
-		}
-	}
 	return writeFileAtomic(destination, payload, 0755, 0, 0)
 }
 
-func installUI(archivePath, destination string) (string, error) {
+func installUI(archivePath, destination string) error {
+	if err := rejectSymlinkComponents(AppDir); err != nil {
+		return err
+	}
 	staging, err := os.MkdirTemp(AppDir, ".ui-staging-")
 	if err != nil {
-		return "", fmt.Errorf("create UI staging directory: %w", err)
+		return fmt.Errorf("create UI staging directory: %w", err)
 	}
 	defer os.RemoveAll(staging)
 	if err := ExtractUIArchive(archivePath, staging); err != nil {
-		return "", err
+		return err
 	}
-	backupPath := ""
-	if _, err := os.Stat(destination); err == nil {
-		backupPath = destination + ".prev"
-		_ = os.RemoveAll(backupPath)
-		if err := os.Rename(destination, backupPath); err != nil {
-			return "", fmt.Errorf("backup existing UI: %w", err)
-		}
+	if err := os.WriteFile(filepath.Join(staging, "pc-config.js"), []byte("window.POCKETCARGO_CONFIG = { apiBaseURL: \"\" };\n"), 0644); err != nil {
+		return fmt.Errorf("write same-origin pc-config.js: %w", err)
 	}
 	if err := os.Chmod(staging, 0755); err != nil {
-		return "", err
+		return err
+	}
+	if info, err := os.Lstat(destination); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errors.New("existing UI path is not a real directory")
+		}
+		if err := os.RemoveAll(destination); err != nil {
+			return fmt.Errorf("remove existing UI directory: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	if err := os.Rename(staging, destination); err != nil {
-		if backupPath != "" {
-			_ = os.Rename(backupPath, destination)
-		}
-		return "", fmt.Errorf("activate UI files: %w", err)
+		return fmt.Errorf("activate UI files: %w", err)
 	}
-	return backupPath, nil
+	return nil
 }
 
 func installCertificateFiles(certSource, keySource, targetDir, certName, keyName string, uid, gid int) error {
-	if err := ensureDirectory(targetDir, 0750, uid, gid); err != nil {
+	if err := ensureDirectoryIfMissing(targetDir, 0750, uid, gid); err != nil {
 		return err
 	}
 	for _, item := range []struct {
@@ -359,67 +584,6 @@ func ensureInstalledCommands(ctx context.Context, out io.Writer, opts Options) e
 	return installAptPackages(ctx, out, missing...)
 }
 
-func setupCaddy(ctx context.Context, opts Options, out io.Writer) error {
-	if opts.TLSMode == ModeCaddyCert {
-		gid := 0
-		if caddyGroup, err := user.LookupGroup("caddy"); err == nil {
-			if parsed, parseErr := strconv.Atoi(caddyGroup.Gid); parseErr == nil {
-				gid = parsed
-			}
-		} else if caddyUser, userErr := user.Lookup("caddy"); userErr == nil {
-			if parsed, parseErr := strconv.Atoi(caddyUser.Gid); parseErr == nil {
-				gid = parsed
-			}
-		}
-		if err := installCertificateFiles(opts.CertFile, opts.KeyFile, CaddyCertDir, "pocketcargo.crt", "pocketcargo.key", 0, gid); err != nil {
-			return err
-		}
-	}
-	if err := ensureDirectory(CaddyDir, 0755, 0, 0); err != nil {
-		return err
-	}
-	backupPath := ""
-	if existing, err := os.ReadFile(CaddyfilePath); err == nil {
-		if !strings.Contains(string(existing), "# Managed by PocketCargo installer") {
-			backupPath = fmt.Sprintf("%s.pocketcargo-backup-%s", CaddyfilePath, time.Now().UTC().Format("20060102T150405Z"))
-			if err := writeFileAtomic(backupPath, existing, 0644, 0, 0); err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "Backed up existing Caddyfile to %s\n", backupPath)
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	if err := writeFileAtomic(CaddyfilePath, []byte(RenderCaddyfile(opts)), 0644, 0, 0); err != nil {
-		return err
-	}
-	if output, err := exec.CommandContext(ctx, "caddy", "validate", "--config", CaddyfilePath, "--adapter", "caddyfile").CombinedOutput(); err != nil {
-		if backupPath != "" {
-			_ = copyFile(backupPath, CaddyfilePath, 0644, 0, 0)
-		}
-		return fmt.Errorf("validate Caddyfile: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-	if err := runCommand(ctx, out, "systemctl", "enable", "caddy"); err != nil {
-		return err
-	}
-	if err := runCommand(ctx, out, "systemctl", "restart", "caddy"); err != nil {
-		if backupPath != "" {
-			_ = copyFile(backupPath, CaddyfilePath, 0644, 0, 0)
-			_ = runCommand(ctx, out, "systemctl", "restart", "caddy")
-		}
-		return err
-	}
-	return nil
-}
-
-func copyFile(source, destination string, mode os.FileMode, uid, gid int) error {
-	payload, err := os.ReadFile(source)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(destination, payload, mode, uid, gid)
-}
-
 func setupUser(ctx context.Context, opts Options, envValues map[string]string, uid, gid int) error {
 	args := []string{"setup-user", "--dir", DataDir, "--email", opts.AdminEmail, "--password-stdin"}
 	if opts.AdminName != "" {
@@ -474,34 +638,67 @@ func runCommandEnv(ctx context.Context, out io.Writer, env []string, name string
 }
 
 func waitForHealth(ctx context.Context, opts Options) error {
-	healthURL := "http://127.0.0.1:8090/healthz"
+	var expectedLeaf *x509.Certificate
 	switch opts.TLSMode {
-	case ModeGoAuto, ModeGoCert, ModeHTTP:
-		healthURL = "http://127.0.0.1:80/healthz"
-	}
-	client := &http.Client{
-		Timeout: 2 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	case ModeGoCert:
+		leaf, err := loadLeafCertificate(filepath.Join(TLSDir, "pocketcargo.crt"))
+		if err != nil {
+			return fmt.Errorf("load installed TLS certificate: %w", err)
+		}
+		expectedLeaf = leaf
+	case ModeCaddyCert:
+		leaf, err := loadLeafCertificate(filepath.Join(CaddyCertDir, "pocketcargo.crt"))
+		if err != nil {
+			return fmt.Errorf("load installed Caddy TLS certificate: %w", err)
+		}
+		expectedLeaf = leaf
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
-		if err != nil {
-			return err
-		}
-		response, err := client.Do(request)
-		if err == nil {
-			response.Body.Close()
-			status := response.StatusCode
-			if status == http.StatusOK || ((opts.TLSMode == ModeGoAuto || opts.TLSMode == ModeGoCert) && status >= 300 && status < 400) {
+		if expectedLeaf != nil {
+			lastErr = checkTLSHealth(ctx, opts.Domain, expectedLeaf)
+			if lastErr == nil {
 				return nil
 			}
-			lastErr = fmt.Errorf("health check returned HTTP %d", status)
 		} else {
-			lastErr = err
+			healthURL := "http://127.0.0.1:8090/healthz"
+			switch opts.TLSMode {
+			case ModeGoAuto, ModeHTTP:
+				healthURL = "http://127.0.0.1:80/healthz"
+			}
+			client := &http.Client{
+				Timeout: 2 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+			if err != nil {
+				return err
+			}
+			if opts.TLSMode == ModeGoAuto {
+				request.Host = opts.Domain
+			}
+			response, err := client.Do(request)
+			if err == nil {
+				status := response.StatusCode
+				location := response.Header.Get("Location")
+				response.Body.Close()
+				if status == http.StatusOK {
+					return nil
+				}
+				if opts.TLSMode == ModeGoAuto && status >= 300 && status < 400 {
+					if validGoAutoRedirect(location, opts.Domain) {
+						return nil
+					}
+					lastErr = fmt.Errorf("health check redirected to unexpected location %q", location)
+				} else {
+					lastErr = fmt.Errorf("health check returned HTTP %d", status)
+				}
+			} else {
+				lastErr = err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -512,5 +709,89 @@ func waitForHealth(ctx context.Context, opts Options) error {
 	if lastErr == nil {
 		lastErr = errors.New("health check timed out")
 	}
-	return fmt.Errorf("control plane did not become healthy at %s: %w (inspect with: systemctl status pocketcargo; journalctl -u pocketcargo -n 100)", healthURL, lastErr)
+	return fmt.Errorf("control plane did not become healthy: %w (inspect with: systemctl status pocketcargo; journalctl -u pocketcargo -n 100)", lastErr)
+}
+
+func validGoAutoRedirect(location, domain string) bool {
+	parsed, err := url.Parse(location)
+	if err != nil || parsed.Scheme != "https" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Hostname(), domain) {
+		return false
+	}
+	port := parsed.Port()
+	return port == "" || port == "443"
+}
+
+func loadLeafCertificate(path string) (*x509.Certificate, error) {
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	rest := payload
+	for len(rest) > 0 {
+		block, remaining := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = remaining
+		if block.Type == "CERTIFICATE" {
+			return x509.ParseCertificate(block.Bytes)
+		}
+	}
+	return nil, errors.New("no PEM certificate found")
+}
+
+func checkTLSHealth(ctx context.Context, domain string, expected *x509.Certificate) error {
+	if expected == nil {
+		return errors.New("expected TLS certificate is missing")
+	}
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			ServerName:         domain,
+			InsecureSkipVerify: true, // replaced by VerifyPeerCertificate below
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 {
+					return errors.New("server presented no TLS certificate")
+				}
+				leaf, err := x509.ParseCertificate(rawCerts[0])
+				if err != nil {
+					return fmt.Errorf("parse served certificate: %w", err)
+				}
+				if !bytes.Equal(leaf.Raw, expected.Raw) {
+					return errors.New("served certificate does not match the installed custom certificate")
+				}
+				now := time.Now()
+				if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+					return errors.New("served certificate is not currently valid")
+				}
+				return leaf.VerifyHostname(domain)
+			},
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://127.0.0.1:443/healthz", nil)
+	if err != nil {
+		return err
+	}
+	request.Host = domain
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("health check returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }

@@ -2,12 +2,22 @@ package controlplaneinstall
 
 import (
 	"archive/zip"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/hex"
+	"encoding/pem"
+	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSystemdUnitModes(t *testing.T) {
@@ -98,8 +108,36 @@ func TestRenderAndParseEnvFile(t *testing.T) {
 
 func TestRenderBackupScriptUsesRetention(t *testing.T) {
 	script := RenderBackupScript(Options{BackupRetention: 3})
-	if !strings.Contains(script, "RETENTION=3") || !strings.Contains(script, "sqlite3") || !strings.Contains(script, "pocketcargo.env") {
-		t.Fatalf("unexpected backup script: %s", script)
+	for _, expected := range []string{
+		"RETENTION=3",
+		"for db in data.db auxiliary.db logs.db",
+		".timeout 5000",
+		"pocketcargo.env",
+		"pocketcargo.master.key",
+		"chown -hR \"$SERVICE_USER:$SERVICE_USER\"",
+		"runuser -u \"$SERVICE_USER\"",
+		"mktemp \"${BACKUP_DIR}/.archive-",
+		"mv -f \"$tmp_archive\" \"$archive\"",
+		"changed while being archived",
+		"refusing to create an incomplete backup",
+	} {
+		if !strings.Contains(script, expected) {
+			t.Fatalf("backup script missing %q: %s", expected, script)
+		}
+	}
+	if strings.Contains(script, "find \"$DATA_DIR\" -type f -name '*.db'") {
+		t.Fatal("backup script still sweeps arbitrary uploaded .db files")
+	}
+}
+
+func TestRenderBackupScriptSyntax(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable")
+	}
+	command := exec.Command("bash", "-n")
+	command.Stdin = strings.NewReader(RenderBackupScript(Options{BackupRetention: 7}))
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("backup script syntax error: %v: %s", err, output)
 	}
 }
 
@@ -188,6 +226,233 @@ func TestVerifyChecksums(t *testing.T) {
 	}
 }
 
+func TestCaddyfileManagedBlockPreservesExistingSites(t *testing.T) {
+	existing := "app.example.com {\n    respond \"hello\"\n}\n"
+	merged := caddyfileWithManagedBlock(existing)
+	if !strings.Contains(merged, "app.example.com") || !strings.Contains(merged, caddyImportLine) {
+		t.Fatalf("managed block did not preserve existing site: %s", merged)
+	}
+	removed, ok := caddyfileWithoutManagedBlock(merged)
+	if !ok || !strings.Contains(removed, "app.example.com") || strings.Contains(removed, caddyBeginMarker) {
+		t.Fatalf("managed block removal failed: ok=%v content=%s", ok, removed)
+	}
+	empty, ok := caddyfileWithoutManagedBlock(managedCaddyBlock() + "\n")
+	if !ok || empty != "" {
+		t.Fatalf("expected empty non-managed content, got %q ok=%v", empty, ok)
+	}
+	defaultCaddy := "# default\n:80 {\n    root * /usr/share/caddy\n    file_server\n}\n"
+	if !isDefaultCaddyfile(defaultCaddy) {
+		t.Fatal("package default Caddyfile should be detected")
+	}
+	if isDefaultCaddyfile(existing) {
+		t.Fatal("custom Caddyfile must not be treated as package default")
+	}
+}
+
+func TestValidateTLSPairChecksDomainAndValidity(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath := writeTestCertificate(t, dir, "pc.example.com", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	if err := validateTLSPair(certPath, keyPath, "pc.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTLSPair(certPath, keyPath, "other.example.com"); err == nil {
+		t.Fatal("expected hostname mismatch rejection")
+	}
+	expiredCert, expiredKey := writeTestCertificate(t, dir, "pc.example.com", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+	if err := validateTLSPair(expiredCert, expiredKey, "pc.example.com"); err == nil {
+		t.Fatal("expected expired certificate rejection")
+	}
+}
+
+func TestHasCoreUserDetectsUsersAndUninitializedDB(t *testing.T) {
+	dir := t.TempDir()
+	hasUser, err := HasCoreUser(t.Context(), dir)
+	if err != nil || hasUser {
+		t.Fatalf("missing data dir should mean no user: %v %v", hasUser, err)
+	}
+	dbPath := filepath.Join(dir, "data.db")
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if hasUser, err = HasCoreUser(t.Context(), dir); err != nil || hasUser {
+		t.Fatalf("empty users table should mean no user: %v %v", hasUser, err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (id) VALUES ('u1')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if hasUser, err = HasCoreUser(t.Context(), dir); err != nil || !hasUser {
+		t.Fatalf("inserted user should be detected: %v %v", hasUser, err)
+	}
+}
+
+func TestCaddyDefaultCommentsAndGlobalBlocks(t *testing.T) {
+	stock := "# The Caddyfile\n# reverse_proxy localhost:8080\n# import example.caddy\n:80 {\n    root * /usr/share/caddy\n    file_server\n}\n"
+	if !isDefaultCaddyfile(stock) {
+		t.Fatal("stock Caddyfile with commented examples should be treated as default")
+	}
+	commented := "# :80 {\n#     root * /usr/share/caddy\n#     file_server\n# }\n"
+	if !isDefaultCaddyfile(commented) {
+		t.Fatal("comment-only stock Caddyfile should be treated as default")
+	}
+	if caddyfileHasActiveContent("{\n    email admin@example.com\n}\n") {
+		t.Fatal("global options block should not count as an active site")
+	}
+	if caddyfileHasActiveContent("(common) {\n    header X-Test 1\n}\n") {
+		t.Fatal("named snippet should not count as an active site")
+	}
+	if !caddyfileHasActiveContent("{\n    email admin@example.com\n}\nexample.com {\n    respond hi\n}\n") {
+		t.Fatal("site block after global options must be detected")
+	}
+	commentedMarker := "# BEGIN PocketCargo (managed by installer)\nexample.com {\n    respond hi\n}\n"
+	if caddyfileHasManagedBlock(commentedMarker) {
+		t.Fatal("a comment mentioning the marker must not be treated as a managed block")
+	}
+}
+
+func TestValidateMasterKeyFileForService(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "master.key")
+	if err := os.WriteFile(keyFile, []byte("test-key-material\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := os.Getuid(), os.Getgid()
+	if err := validateMasterKeyFileForService(keyFile, uid, gid); err != nil {
+		t.Fatalf("readable absolute key file should be accepted: %v", err)
+	}
+	if err := validateMasterKeyFileForService("relative.key", uid, gid); err == nil {
+		t.Fatal("relative master key path must be rejected")
+	}
+	if err := validateMasterKeyFileForService("/root/master.key", uid, gid); err == nil {
+		t.Fatal("master key path under /root must be rejected")
+	}
+	if err := os.Chmod(keyFile, 0000); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMasterKeyFileForService(keyFile, uid, gid); err == nil {
+		t.Fatal("unreadable master key file must be rejected")
+	}
+	if err := os.Chmod(keyFile, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHasCoreUserDoesNotTouchWALDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "data.db")
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA wal_autocheckpoint=0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE users (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (id) VALUES ('u1')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "data.db-wal")); err != nil {
+		t.Fatalf("expected WAL sidecar before inspection: %v", err)
+	}
+	before, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasUser, err := HasCoreUser(t.Context(), dir)
+	if err != nil || !hasUser {
+		t.Fatalf("expected existing user from WAL database: has=%v err=%v", hasUser, err)
+	}
+	after, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != len(after) {
+		t.Fatalf("inspection changed data directory: before=%v after=%v", before, after)
+	}
+	for i := range before {
+		if before[i].Name() != after[i].Name() {
+			t.Fatalf("inspection changed data directory entries: before=%v after=%v", before, after)
+		}
+	}
+}
+
+func TestExtractUIArchiveRejectsIndexDirectory(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "index-dir.zip")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	header := &zip.FileHeader{Name: "index.html/"}
+	header.SetMode(os.ModeDir | 0755)
+	if _, err := writer.CreateHeader(header); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExtractUIArchive(archivePath, filepath.Join(root, "ui")); err == nil {
+		t.Fatal("expected index.html directory to be rejected")
+	}
+}
+
+func TestValidGoAutoRedirect(t *testing.T) {
+	if !validGoAutoRedirect("https://pc.example.com/healthz", "pc.example.com") {
+		t.Fatal("expected matching HTTPS redirect to be accepted")
+	}
+	if validGoAutoRedirect("https://127.0.0.1/healthz", "pc.example.com") {
+		t.Fatal("localhost redirect must be rejected")
+	}
+	if validGoAutoRedirect("http://pc.example.com/healthz", "pc.example.com") {
+		t.Fatal("plain HTTP redirect must be rejected")
+	}
+}
+
+func writeTestCertificate(t *testing.T, dir, domain string, notBefore, notAfter time.Time) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: domain},
+		DNSNames:     []string{domain},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, "cert-"+domain+"-"+notBefore.Format("150405")+".pem")
+	keyPath := filepath.Join(dir, "key-"+domain+"-"+notBefore.Format("150405")+".pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
+}
+
 func TestOptionsValidation(t *testing.T) {
 	if err := ValidateDomain("pc.example.com"); err != nil {
 		t.Fatal(err)
@@ -202,5 +467,29 @@ func TestOptionsValidation(t *testing.T) {
 	}
 	if err := ValidatePublicURL("ftp://pc.example.com"); err == nil {
 		t.Fatal("accepted non-HTTP public URL")
+	}
+}
+
+func TestValidateMasterKeySetup(t *testing.T) {
+	if err := validateMasterKeySetup(map[string]string{}, true); err == nil {
+		t.Fatal("existing data without a master key must be rejected")
+	}
+	if err := validateMasterKeySetup(map[string]string{}, false); err != nil {
+		t.Fatalf("fresh install should not require a master key: %v", err)
+	}
+	if err := validateMasterKeySetup(map[string]string{"POCKETCARGO_MASTER_KEY": "hex-key"}, true); err != nil {
+		t.Fatalf("inline master key should be accepted: %v", err)
+	}
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.key")
+	if err := validateMasterKeySetup(map[string]string{"POCKETCARGO_MASTER_KEY_FILE": missing}, true); err == nil {
+		t.Fatal("missing master key file must be rejected")
+	}
+	keyFile := filepath.Join(dir, "master.key")
+	if err := os.WriteFile(keyFile, []byte("test-key-material\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMasterKeySetup(map[string]string{"POCKETCARGO_MASTER_KEY_FILE": keyFile}, true); err != nil {
+		t.Fatalf("readable master key file should be accepted: %v", err)
 	}
 }

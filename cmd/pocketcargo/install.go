@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pocketcargo/pocketcargo/internal/buildinfo"
 	"github.com/pocketcargo/pocketcargo/internal/controlplaneinstall"
@@ -110,9 +112,25 @@ func newInstallCommand() *cobra.Command {
 				fmt.Fprintln(out, "Warning: HTTP on port 80 is intended only for internal networks or testing.")
 			}
 
-			if _, err := os.Stat(filepath.Join(controlplaneinstall.DataDir, "data.db")); err == nil {
-				fmt.Fprintln(out, "Existing PocketCargo data found; preserving current users and configured secrets.")
+			dataExists := false
+			if info, err := os.Lstat(filepath.Join(controlplaneinstall.DataDir, "data.db")); err == nil && info.Mode().IsRegular() {
+				dataExists = true
+			} else if err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("inspect existing PocketCargo data: %w", err)
+			}
+			hasExistingUser := false
+			if dataExists {
+				hasExistingUser, err = controlplaneinstall.HasCoreUser(command.Context(), controlplaneinstall.DataDir)
+				if err != nil {
+					return fmt.Errorf("inspect existing PocketCargo data: %w", err)
+				}
+			}
+			if hasExistingUser {
+				fmt.Fprintln(out, "Existing PocketCargo data and user found; preserving current users and configured secrets.")
 			} else {
+				if dataExists {
+					fmt.Fprintln(out, "Existing PocketCargo data found without a configured user; creating the initial user.")
+				}
 				email, err := promptAdminEmail(reader, out)
 				if err != nil {
 					return err
@@ -121,13 +139,13 @@ func newInstallCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				name, err := promptString(reader, out, "Display name (optional)", "")
+				name, err := promptDisplayName(reader, out)
 				if err != nil {
 					return err
 				}
 				opts.AdminEmail = email
 				opts.AdminPassword = password
-				opts.AdminName = strings.TrimSpace(name)
+				opts.AdminName = name
 			}
 
 			retention, err := promptRetention(reader, out)
@@ -177,7 +195,7 @@ func promptInstallMode(reader *bufio.Reader, out io.Writer) (controlplaneinstall
 		{controlplaneinstall.ModeCaddyCert, "Caddy with a custom certificate (PocketCargo listens on 127.0.0.1:8090)"},
 		{controlplaneinstall.ModeGoAuto, "PocketCargo built-in automatic HTTPS (listens on ports 80/443 directly)"},
 		{controlplaneinstall.ModeGoCert, "PocketCargo built-in custom certificate (listens on ports 80/443 directly)"},
-		{controlplaneinstall.ModeProxy, "Reverse proxy only (PocketCargo listens on 127.0.0.1:8090; no Caddy changes)"},
+		{controlplaneinstall.ModeProxy, "Reverse proxy only (PocketCargo listens on 127.0.0.1:8090; removes a previously installer-managed Caddy site, leaves other Caddy config untouched)"},
 		{controlplaneinstall.ModeHTTP, "HTTP port 80 only (internal/testing use only)"},
 	}
 	fmt.Fprintln(out, "HTTPS and frontend configuration:")
@@ -255,10 +273,50 @@ func promptAdminEmail(reader *bufio.Reader, out io.Writer) (string, error) {
 			return "", err
 		}
 		email = strings.ToLower(strings.TrimSpace(email))
-		if strings.Contains(email, "@") && !strings.ContainsAny(email, " \t\r\n") {
+		if validInstallEmail(email) {
 			return email, nil
 		}
-		fmt.Fprintln(out, "Enter a valid email address")
+		fmt.Fprintln(out, "Enter a valid email address with a registered domain (at most 255 characters)")
+	}
+}
+
+func validInstallEmail(email string) bool {
+	parsed, err := mail.ParseAddress(email)
+	if err != nil || parsed.Address != email || parsed.Name != "" || len(email) > 255 {
+		return false
+	}
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 || at == len(email)-1 {
+		return false
+	}
+	domain := email[at+1:]
+	if !strings.Contains(domain, ".") {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, char := range label {
+			if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func promptDisplayName(reader *bufio.Reader, out io.Writer) (string, error) {
+	for {
+		name, err := promptString(reader, out, "Display name (optional)", "")
+		if err != nil {
+			return "", err
+		}
+		name = strings.TrimSpace(name)
+		if utf8.RuneCountInString(name) <= 255 {
+			return name, nil
+		}
+		fmt.Fprintln(out, "Display name must be at most 255 characters")
 	}
 }
 
@@ -268,15 +326,17 @@ func promptNewPassword(reader *bufio.Reader, out io.Writer) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if len(strings.TrimSpace(first)) < 8 {
-			fmt.Fprintln(out, "Password must be at least 8 characters")
+		first = strings.TrimSpace(first)
+		passwordLength := utf8.RuneCountInString(first)
+		if passwordLength < 8 || len(first) > 72 {
+			fmt.Fprintln(out, "Password must be at least 8 characters and at most 72 bytes")
 			continue
 		}
 		second, err := promptHiddenPassword(reader, out, "Confirm password")
 		if err != nil {
 			return "", err
 		}
-		if first != second {
+		if first != strings.TrimSpace(second) {
 			fmt.Fprintln(out, "Passwords do not match")
 			continue
 		}
@@ -301,6 +361,9 @@ func promptHiddenPassword(reader *bufio.Reader, out io.Writer, label string) (st
 	line, err := reader.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
+	}
+	if err != nil && strings.TrimSpace(line) == "" {
+		return "", errors.New("unexpected end of input")
 	}
 	return strings.TrimSpace(line), nil
 }

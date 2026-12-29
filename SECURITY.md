@@ -28,7 +28,7 @@ We will coordinate disclosure timing with the reporter and credit the reporter i
 ## Hardening guidance
 
 Operators are strongly encouraged to:
-- Set `POCKETCARGO_MASTER_KEY` (or `POCKETCARGO_MASTER_KEY_FILE` with mode 0600) for secret encryption; keep an offline backup outside the data directory
+- Set `POCKETCARGO_MASTER_KEY` (or `POCKETCARGO_MASTER_KEY_FILE` as an absolute file readable by the service account, e.g. `root:pocketcargo` mode 0640 or `pocketcargo` mode 0600) for secret encryption; keep an offline backup outside the data directory
 - Configure the backup-agent admin URL and HMAC secret in **Settings → Configuration → Backups** (legacy environment values are imported on first start); the server refuses backup-agent routes without a current HMAC secret
 - Restrict `pb_data/` and `.env` to the service user (mode 0600)
 - Run the server behind a reverse proxy with TLS termination

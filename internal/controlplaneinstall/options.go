@@ -3,6 +3,7 @@ package controlplaneinstall
 import (
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type TLSMode string
@@ -37,6 +39,7 @@ const (
 	CaddyDir          = "/etc/caddy"
 	CaddyCertDir      = "/etc/caddy/certs"
 	CaddyfilePath     = "/etc/caddy/Caddyfile"
+	CaddySitePath     = "/etc/caddy/pocketcargo.caddy"
 	BackupDir         = "/var/backups/pocketcargo"
 	BackupLibDir      = "/usr/local/lib/pocketcargo"
 	BackupScriptPath  = "/usr/local/lib/pocketcargo/backup.sh"
@@ -144,8 +147,8 @@ func (o Options) Validate() error {
 		if o.CertFile == "" || o.KeyFile == "" {
 			return errors.New("certificate and key file paths are required")
 		}
-		if _, err := tls.LoadX509KeyPair(o.CertFile, o.KeyFile); err != nil {
-			return fmt.Errorf("invalid certificate or key: %w", err)
+		if err := validateTLSPair(o.CertFile, o.KeyFile, o.Domain); err != nil {
+			return err
 		}
 	case ModeProxy:
 		if err := validateHTTPURL(o.PublicURL); err != nil {
@@ -205,4 +208,26 @@ func generateSecretHex(bytesCount int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw), nil
+}
+
+func validateTLSPair(certFile, keyFile, domain string) error {
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return fmt.Errorf("invalid certificate or key: %w", err)
+	}
+	if len(pair.Certificate) == 0 {
+		return errors.New("certificate file contains no certificate")
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return fmt.Errorf("parse certificate: %w", err)
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return errors.New("certificate is not currently valid")
+	}
+	if err := leaf.VerifyHostname(domain); err != nil {
+		return fmt.Errorf("certificate does not match %s: %w", domain, err)
+	}
+	return nil
 }

@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hardened the control-plane installer: preserve existing Caddy sites via a
+  managed import block, validate existing users/master keys and custom TLS
+  pairs, roll back managed files and service/timer state on failure, reject
+  symlinked managed paths, use transactional SQLite backup snapshots with
+  atomic archives and configured key-file backups, enforce UI archive size
+  limits, and fix same-origin cache headers and non-interactive prompt handling.
+  SQLite inspection and backups avoid root-owned WAL/SHM sidecars, backup
+  ownership changes do not dereference symlinks, master-key files must be
+  readable by the service account, and install health checks validate
+  `go-auto` redirects and custom TLS endpoints.
 - Conflicting instance actions caused by an active instance/release task now
   return `409 Conflict` instead of `500 Internal Server Error`; internal
   transaction failures in image release, backup queue, and instance mutation

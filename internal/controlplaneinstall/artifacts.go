@@ -95,8 +95,7 @@ func ExtractUIArchive(archivePath, targetDir string) error {
 		if !entry.Mode().IsRegular() {
 			return fmt.Errorf("UI archive contains unsupported entry %q", entry.Name)
 		}
-		total += int64(entry.UncompressedSize64)
-		if entry.UncompressedSize64 < 0 || total > maxUIAssetSize {
+		if entry.UncompressedSize64 > uint64(maxUIAssetSize) || entry.UncompressedSize64 > uint64(maxUIAssetSize-total) {
 			return errors.New("UI archive exceeds size limit")
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
@@ -111,7 +110,8 @@ func ExtractUIArchive(archivePath, targetDir string) error {
 			source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(destination, io.LimitReader(source, maxUIAssetSize+1))
+		remaining := maxUIAssetSize - total
+		copied, copyErr := io.Copy(destination, io.LimitReader(source, remaining+1))
 		closeErr := destination.Close()
 		sourceErr := source.Close()
 		if copyErr != nil {
@@ -123,9 +123,17 @@ func ExtractUIArchive(archivePath, targetDir string) error {
 		if sourceErr != nil {
 			return sourceErr
 		}
+		if copied > remaining {
+			return errors.New("UI archive exceeds size limit")
+		}
+		if uint64(copied) != entry.UncompressedSize64 {
+			return fmt.Errorf("UI archive entry %q size mismatch", entry.Name)
+		}
+		total += copied
 	}
-	if _, err := os.Stat(filepath.Join(targetDir, "index.html")); err != nil {
-		return errors.New("UI archive does not contain index.html")
+	indexInfo, err := os.Lstat(filepath.Join(targetDir, "index.html"))
+	if err != nil || indexInfo.Mode()&os.ModeSymlink != 0 || !indexInfo.Mode().IsRegular() {
+		return errors.New("UI archive does not contain a regular index.html")
 	}
 	return nil
 }

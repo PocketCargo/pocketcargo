@@ -49,10 +49,20 @@ authenticated settings endpoint.
   readable with `POCKETCARGO_TASK_PAYLOAD_ENCRYPTION_KEY` and are upgraded to
   v2 on startup when that key is present.
 - The master key must stay outside untrusted database copies. Losing it makes
-  stored secrets unrecoverable. For production, prefer a `0600` key file via
-  `POCKETCARGO_MASTER_KEY_FILE` and keep a protected offline backup. The
-  installer's root-only periodic backup archives `pb_data` together with
-  `/etc/pocketcargo.env`, so protect the backup archive as sensitive material.
+  stored secrets unrecoverable. For production, prefer a key file via
+  `POCKETCARGO_MASTER_KEY_FILE` (an absolute path outside `/root`, `/home`, and
+  `/run/user`, because the systemd unit sets `ProtectHome=true`). The file must
+  be readable by the `pocketcargo` service account: use owner
+  `root:pocketcargo` mode `0640`, or owner `pocketcargo` mode `0600`. Keep a
+  protected offline backup. The installer's root-only periodic backup archives
+  `pb_data` together with `pocketcargo.env` (from `/etc/pocketcargo.env`) and
+  `pocketcargo.master.key` when a key file is configured, so protect the backup
+  archive as sensitive material. Each SQLite database is backed up
+  transactionally, but the archive is not a single atomic snapshot across all
+  databases and uploaded files. Restore ownership of `pb_data` with
+  `chown -hR pocketcargo:pocketcargo` (without dereferencing symlinks) and make
+  the restored key file readable by the service account after extracting a
+  backup.
 - Master key rotation: set the new `POCKETCARGO_MASTER_KEY` and list retired
   keys in `POCKETCARGO_MASTER_KEY_PREVIOUS` (comma separated). On startup,
   stored settings, host keys/passwords, secret environment values and origin

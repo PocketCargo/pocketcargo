@@ -237,8 +237,19 @@ Caddy installed and configured automatically), Caddy with a custom certificate,
 PocketCargo's built-in automatic/custom HTTPS on ports 80/443, a localhost-only
 reverse-proxy mode, and HTTP port 80 for internal/testing use. Use `--dry-run` on
 `pocketcargo install` to print the generated configuration without changing the host.
-Control-plane backups contain `pb_data` and `/etc/pocketcargo.env` and stay local by
-default; copy them off-host separately if needed.
+The daily backup archive contains `pb_data/`, `pocketcargo.env` (copied from
+`/etc/pocketcargo.env`) and, when configured, `pocketcargo.master.key`. Each
+SQLite database is backed up transactionally, but the archive is not a single
+point-in-time snapshot across all databases and uploaded files; schedule backups
+during low activity and copy archives to protected off-host storage separately.
+To restore: stop `pocketcargo.service`, extract the archive into a temporary
+directory, copy `pb_data` to `/var/lib/pocketcargo/pb_data` and
+`chown -hR pocketcargo:pocketcargo /var/lib/pocketcargo/pb_data` (use `-h` so
+symlinks are not dereferenced), install `pocketcargo.env` as
+`/etc/pocketcargo.env` (mode 0600), restore `pocketcargo.master.key` to the
+absolute path referenced by `POCKETCARGO_MASTER_KEY_FILE`, ensure it is readable
+by the `pocketcargo` service account (for example `chown root:pocketcargo` and
+mode `0640`), then start `pocketcargo.service`.
 
 For manual or existing deployments, the following options remain available.
 The backend can serve the UI same-origin from `POCKETCARGO_UI_DIR` (the installer

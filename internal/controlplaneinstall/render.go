@@ -73,35 +73,107 @@ func RenderBackupScript(o Options) string {
 set -euo pipefail
 umask 077
 
-DATA_DIR="/var/lib/pocketcargo/pb_data"
-ENV_FILE="/etc/pocketcargo.env"
-BACKUP_DIR="/var/backups/pocketcargo"
+DATA_DIR="${POCKETCARGO_BACKUP_DATA_DIR:-/var/lib/pocketcargo/pb_data}"
+ENV_FILE="${POCKETCARGO_BACKUP_ENV_FILE:-/etc/pocketcargo.env}"
+BACKUP_DIR="${POCKETCARGO_BACKUP_DIR:-/var/backups/pocketcargo}"
 RETENTION=` + strconv.Itoa(retention) + `
 
+stage=""
+sqlite_stage=""
+tmp_archive=""
+cleanup() {
+  [ -n "$stage" ] && rm -rf -- "$stage"
+  [ -n "$sqlite_stage" ] && rm -rf -- "$sqlite_stage"
+  [ -n "$tmp_archive" ] && rm -f -- "$tmp_archive"
+}
+trap cleanup EXIT
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 stage="$(mktemp -d "${BACKUP_DIR}/.stage-${stamp}.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+tmp_archive="$(mktemp "${BACKUP_DIR}/.archive-${stamp}.XXXXXX")"
+
+if [ ! -f "$ENV_FILE" ] || [ ! -r "$ENV_FILE" ]; then
+  echo "PocketCargo environment file $ENV_FILE is missing or unreadable; refusing to create an incomplete backup" >&2
+  exit 1
+fi
+
+SERVICE_USER=""
+if id -u pocketcargo >/dev/null 2>&1; then
+  SERVICE_USER="pocketcargo"
+fi
+if [ -n "$SERVICE_USER" ] && ! command -v runuser >/dev/null 2>&1; then
+  echo "runuser is required to back up SQLite databases as $SERVICE_USER" >&2
+  exit 1
+fi
+
 mkdir -p "$stage/pb_data"
+chmod 700 "$stage/pb_data"
 
+run_sqlite_backup() {
+  local source="$1" destination="$2"
+  if [ -n "$SERVICE_USER" ]; then
+    runuser -u "$SERVICE_USER" -- sqlite3 "$source" ".timeout 5000" ".backup '$destination'"
+  else
+    sqlite3 "$source" ".timeout 5000" ".backup '$destination'"
+  fi
+}
+
+# Snapshot known PocketBase SQLite databases before copying regular files.
 if [ -d "$DATA_DIR" ]; then
-  (cd "$DATA_DIR" && tar --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' -cf - .) | tar -C "$stage/pb_data" -xf -
-  while IFS= read -r -d '' file; do
-    rel="${file#"$DATA_DIR"/}"
-    mkdir -p "$(dirname "$stage/pb_data/$rel")"
-    sqlite3 "$file" ".backup '$stage/pb_data/$rel'"
-  done < <(find "$DATA_DIR" -type f -name '*.db' -print0)
+  if [ -z "$SERVICE_USER" ]; then
+    echo "pocketcargo service account is missing; refusing to run SQLite backups as root" >&2
+    exit 1
+  fi
+  sqlite_stage="$(mktemp -d "${TMPDIR:-/tmp}/pocketcargo-sqlite-stage.XXXXXX")"
+  chmod 711 "$sqlite_stage"
+  mkdir -p "$sqlite_stage/pb_data"
+  chmod 700 "$sqlite_stage/pb_data"
+  chown -hR "$SERVICE_USER:$SERVICE_USER" "$sqlite_stage/pb_data"
+  for db in data.db auxiliary.db logs.db; do
+    file="$DATA_DIR/$db"
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+      run_sqlite_backup "$file" "$sqlite_stage/pb_data/$db"
+      mv -f -- "$sqlite_stage/pb_data/$db" "$stage/pb_data/$db"
+    fi
+  done
+  rm -rf -- "$sqlite_stage"
+  sqlite_stage=""
+  set +e
+  (cd "$DATA_DIR" && tar --exclude='./data.db' --exclude='./data.db-wal' --exclude='./data.db-shm' --exclude='./auxiliary.db' --exclude='./auxiliary.db-wal' --exclude='./auxiliary.db-shm' --exclude='./logs.db' --exclude='./logs.db-wal' --exclude='./logs.db-shm' -cf - .) | tar -C "$stage/pb_data" -xf -
+  tar_status=("${PIPESTATUS[@]}")
+  set -e
+  if [ "${tar_status[0]}" -gt 1 ] || [ "${tar_status[1]}" -ne 0 ]; then
+    echo "failed to copy PocketCargo data files" >&2
+    exit 1
+  fi
+  if [ "${tar_status[0]}" -eq 1 ]; then
+    echo "warning: some PocketCargo data files changed while being archived" >&2
+  fi
+  chmod 700 "$stage/pb_data"
 fi
 
-if [ -f "$ENV_FILE" ]; then
-  cp "$ENV_FILE" "$stage/pocketcargo.env"
-  chmod 600 "$stage/pocketcargo.env"
+if [ -n "$SERVICE_USER" ]; then
+  chown -hR "$SERVICE_USER:$SERVICE_USER" "$stage/pb_data"
 fi
 
+cp -- "$ENV_FILE" "$stage/pocketcargo.env"
+chmod 600 "$stage/pocketcargo.env"
+KEY_FILE="$(sed -n 's/^[[:space:]]*POCKETCARGO_MASTER_KEY_FILE[[:space:]]*=[[:space:]]*//p' "$ENV_FILE" | tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+if [ -n "$KEY_FILE" ]; then
+  if [ -L "$KEY_FILE" ] || [ ! -f "$KEY_FILE" ] || [ ! -r "$KEY_FILE" ] || [ ! -s "$KEY_FILE" ]; then
+    echo "configured POCKETCARGO_MASTER_KEY_FILE is missing, empty, or unreadable; refusing to create an incomplete backup" >&2
+    exit 1
+  fi
+  cp -- "$KEY_FILE" "$stage/pocketcargo.master.key"
+  chmod 600 "$stage/pocketcargo.master.key"
+fi
+
+tar -C "$stage" -czf "$tmp_archive" .
+chmod 600 "$tmp_archive"
 archive="${BACKUP_DIR}/pocketcargo-${stamp}.tar.gz"
-tar -C "$stage" -czf "$archive" .
-chmod 600 "$archive"
+mv -f "$tmp_archive" "$archive"
+tmp_archive=""
 
 mapfile -t archives < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'pocketcargo-*.tar.gz' -printf '%T@ %p\n' | sort -nr | awk '{print $2}')
 for ((i=RETENTION; i<${#archives[@]}; i++)); do

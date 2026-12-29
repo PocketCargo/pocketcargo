@@ -81,12 +81,14 @@ func registerUIRoutes(e *core.ServeEvent, uiDir string) error {
 		if filename == "" {
 			filename = "index.html"
 		}
+		targetInfo, statErr := os.Lstat(filepath.Join(uiDir, filepath.FromSlash(filename)))
+		isRegularFile := statErr == nil && targetInfo.Mode().IsRegular() && targetInfo.Mode()&os.ModeSymlink == 0
 		switch {
-		case requestPath == "/pc-config.js":
+		case clean == "/pc-config.js":
 			re.Response.Header().Set("Cache-Control", "no-store")
-		case strings.HasPrefix(requestPath, "/_app/immutable/"):
+		case strings.HasPrefix(clean, "/_app/immutable/") && isRegularFile:
 			re.Response.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		case requestPath == "/" || requestPath == "/index.html":
+		case clean == "/" || clean == "/index.html" || !isRegularFile:
 			re.Response.Header().Set("Cache-Control", "no-cache")
 		}
 		re.Request.SetPathValue(apis.StaticWildcardParam, filename)
